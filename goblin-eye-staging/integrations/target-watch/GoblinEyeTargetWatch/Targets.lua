@@ -216,11 +216,12 @@ function addon.ShowTargets(enabled)
     end
 end
 
--- Outside combat: with exact clicks on, the buttons take no mouse, so a row
--- click reaches the enemy's own nameplate area on that row.
-function addon.SetTargetsClickable(clickable)
-    if not header or InCombatLockdown() then return end
-    for _, b in ipairs(slots) do b:SetHitRectInsets(0, clickable and 0 or buttonWidth, 0, 0) end
+-- Keep the prepared action reachable even when experimental plates are on.
+-- A blank action can yield its physical slot to an exact nameplate instead.
+function addon.SetTargetClickable(button, clickable)
+    if InCombatLockdown() or button.acceptsClicks == clickable then return end
+    button:SetHitRectInsets(0, clickable and 0 or buttonWidth, 0, 0)
+    button.acceptsClicks = clickable
 end
 
 function addon.GetTargets()

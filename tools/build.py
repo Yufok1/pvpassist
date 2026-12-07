@@ -7,10 +7,10 @@ integration=stage/'integrations/target-watch'
 addon=integration/'GoblinEyeTargetWatch'
 toc=addon/'GoblinEyeTargetWatch.toc'
 lines=toc.read_text(encoding='utf-8').splitlines()
-assert '## Version: 0.34.5' in lines
+assert '## Version: 0.35.2' in lines
 source=[toc,*[addon/x for x in lines if x.endswith('.lua')],addon/'LICENSE',integration/'README.md']
 assert set(addon.iterdir())==set(source[:-1])
-with tempfile.TemporaryDirectory(prefix='gewatch-0324-',dir='D:/temp/claude/s/726492252035/scratchpad') as tmp:
+with tempfile.TemporaryDirectory(prefix='gewatch-') as tmp:
     t=Path(tmp)
     package=t/'GoblinEyeEnemyRadar.zip'
     with ZipFile(package,'w',compression=ZIP_DEFLATED) as z:

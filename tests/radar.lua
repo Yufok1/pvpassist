@@ -37,6 +37,7 @@ function methods:IsVisible()
 end
 function methods:SetAlpha(value) self.alpha = value end
 function methods:GetAlpha() return self.alpha end
+function methods:SetParent(parent) self.parent = parent end
 function methods:SetShown(value) self.shown = value end
 function methods:Show() self.shown = true end
 function methods:Hide() self.shown = false end
@@ -63,6 +64,7 @@ function methods:StopMovingOrSizing() self.moving = false end
 function RegisterStateDriver(frame, _, condition)
     frame.combatDriver = condition == "[combat] yes; no"
     frame.shown = frame.combatDriver and combat or false
+    frame.attrs["state-enemy"] = frame.shown and "yes" or "no"
 end
 function UnregisterStateDriver(frame) frame.combatDriver = nil end
 function geterrorhandler() return noop end
@@ -178,7 +180,7 @@ units.nameplate1 = nil
 cmd("spares 12")
 combat = true
 for _, frame in ipairs(frames) do
-    if frame.combatDriver then frame.shown = true end
+    if frame.combatDriver then frame.shown, frame.attrs["state-enemy"] = true, "yes" end
 end
 event("PLAYER_TARGET_CHANGED")
 compactRows(2)
@@ -188,7 +190,7 @@ compactRows(3)
 assert(shows("Fresh opponent"))
 combat = false
 for _, frame in ipairs(frames) do
-    if frame.combatDriver then frame.shown = false end
+    if frame.combatDriver then frame.shown, frame.attrs["state-enemy"] = false, "no" end
 end
 event("PLAYER_REGEN_ENABLED")
 for i = 1, 40 do
@@ -540,7 +542,15 @@ do
     UnitIsPlayer = noop
     UnitName = function(unit) return unit == "player" and "Player" or units[unit] end
     UnitGUID = function(unit) return unit end
+    db.cyclePacks = false -- exercise the individual nameplate experiment first
     local plates, addTick = {}, false
+    local delayed = {}
+    local normalAfter = C_Timer.After
+    C_Timer.After = function(seconds, fn)
+        if seconds == 0.25 then delayed[#delayed+1] = fn end
+    end
+    function methods:SetSize(w, h) self.width, self.height = w, h end
+    function methods:GetSize() return self.width, self.height end
     local function newPlate(token)
         local p = CreateFrame("Frame", (token:gsub("nameplate", "NamePlate")))
         p.SetAllHitTestPoints = function(self, region) self.hit = region end
@@ -548,7 +558,9 @@ do
         p.GetHitTestPoints = function() return {"wow"} end
         p.CanChangeHitTestPoints = function() return not combat or addTick end
         p.SetStackingBoundsFrame = function(self, frame) self.bounds = frame end
+        p:SetSize(140, 50)
         p.UnitFrame = CreateFrame("Button")
+        p.UnitFrame:SetSize(140, 50)
         plates[token] = p
         return p
     end
@@ -559,29 +571,48 @@ do
         end
     end
     event("PLAYER_REGEN_ENABLED")
-    for _, b in ipairs(addon.GetTargets()) do assert(b.insets[2] == 356, "A click button still takes the mouse") end
+
     for i = 1, 2 do
         units["nameplate" .. i] = "Snapjaw"
         newPlate("nameplate" .. i)
         event("NAME_PLATE_UNIT_ADDED", "nameplate" .. i)
     end
-    local row1, row2 = assert(rowFor("nameplate1")), assert(rowFor("nameplate2"))
-    -- Same-name rows target by name only: pressing the nameplate's own button was refused in game.
-    local named = 0
-    for _, b in ipairs(addon.GetTargets()) do
-        local plate = b.smartContact and b.smartContact.plate
-        if plate and b.binding and b.binding:find("Snapjaw", 1, true) then
-            assert(b.binding == "/targetexact Snapjaw", b.binding)
-            named = named + 1
-        end
+    -- A pet targeting one of these copies supplies an exact unit reference.
+    local sameUnit = UnitIsUnit
+    units.pettarget = "Snapjaw"
+    UnitIsUnit = function(a, b)
+        if a == "pettarget" and b == "nameplate2" then return true end
+        return sameUnit(a, b)
     end
-    assert(named >= 1, "Same-name rows should target by name")
-    -- Experiment 2: the row is also the nameplate's stacking bounds.
+    event("PLAYER_REGEN_ENABLED")
+    local direct = assert(rowFor("nameplate2"))
+    assert(direct.actionButton and direct.actionButton.binding == "/target [@pettarget,harm,nodead]")
+    assert(direct.actionButton.insets[2] == 0 and not direct.zoneToken and not direct.zoneGuard.shown)
+    assert(plates.nameplate2.hit.allPoints == plates.nameplate2.UnitFrame)
+    assert(rowFor("nameplate1").zoneToken == "nameplate1", "Only the unbound copy should use its plate")
+    units.pettarget = nil
+    UnitIsUnit = sameUnit
+    event("PLAYER_REGEN_ENABLED")
+    local row1, row2 = assert(rowFor("nameplate1")), assert(rowFor("nameplate2"))
+    local sharedButtons = 0
+    for _, b in ipairs(addon.GetTargets()) do
+        assert(not (b.binding or ""):find("Snapjaw", 1, true), "A shared name cannot identify a particular mob")
+        if b.bindingCue == "Shared name" then sharedButtons = sharedButtons + 1 end
+    end
+    assert(sharedButtons >= 1, "Expected an ambiguous fallback binding")
     for i = 1, 2 do
         local p = plates["nameplate" .. i]
-        assert(p.bounds and p.bounds == p.hit, "Stacking bounds must be the row's helper")
+        local box = p.UnitFrame.allPoints
+        assert(p.width == 512 and p.height == 256)
+        assert(box.width == 140 and box.height == 50 and box.point[1] == "BOTTOM")
+        assert(p.bounds == p.UnitFrame and p.bounds ~= p.hit)
     end
-    assert(table.concat(addon.probeLog, " | "):find("plate geometry nameplate1", 1, true), "Plate geometry not probed")
+    -- Model one accepted size and one client reset before the delayed read.
+    plates.nameplate2:SetSize(140, 50)
+    for _, fn in ipairs(delayed) do fn() end
+    local samples = table.concat(addon.probeLog, " | ")
+    assert(samples:find("after 0.25s 512.0x256.0", 1, true))
+    assert(samples:find("after 0.25s 140.0x50.0", 1, true))
     for i, row in ipairs({row1, row2}) do
         local helper = plates["nameplate" .. i].hit
         assert(helper and helper.allPoints == row.zone, "Nameplate mouse area must follow its own row's strip")
@@ -600,8 +631,10 @@ do
     newPlate("nameplate4")
     event("NAME_PLATE_UNIT_ADDED", "nameplate4")
     assert(plates.nameplate4.hit == nil, "Changed a mouse area in combat when WoW refused it")
+    assert(plates.nameplate3.width == 140, "Layout changed in combat")
     combat = false
     event("PLAYER_REGEN_ENABLED")
+    assert(plates.nameplate3.width == 512, "Deferred layout missing")
     assert(plates.nameplate4.hit, "Armed after combat")
 
     -- Hover feedback; a strip that never reaches the nameplate turns itself off.
@@ -628,18 +661,35 @@ do
     for _, b in ipairs(addon.GetTargets()) do assert(b.insets[2] == 0) end
     assert(row1.insets[2] == 0 and not row1.zoneToken)
     assert(said[1]:find("exact clicks are off", 1, true))
+    -- After automatic fallback, all three namesake buttons must actually
+    -- receive clicks and carry a nonempty macro, including during combat.
+    for _, fighting in ipairs({false, true}) do
+        combat = fighting
+        addon.RefreshNow()
+        for i = 1, 3 do
+            local r = assert(rowFor("nameplate" .. i))
+            local b = assert(r.actionButton)
+            assert(r.name.txt == "Snapjaw")
+            assert(b.attrs.macrotext1 == "/targetexact Snapjaw" and b.insets[2] == 0)
+            assert(not r.mouseClick and not r.zoneToken and not r.zoneGuard.shown)
+            assert(r.roleLabel == "Shared name · any copy" or r.shownUnit == "target")
+        end
+    end
+    combat = false
     db.exactStrip = nil
     addon.ApplyExactStrip()
     assert(plates.nameplate1.hit.allPoints == row1.zone and row1.zoneToken == "nameplate1")
     -- Reaching the right enemy lights the strip gold and is announced once.
     units.mouseover, mouseover, over = "Snapjaw", "nameplate2", row2.zone
     addon.CheckZoneHover()
-    assert(row2.zoneLook == "exact" and row2.hovered and said[2]:find("exact clicks work", 1, true))
+    assert(not row2.zoneGuard.shown and not row2.zoneGuard.mouseMotion)
+    assert(row2.zoneLook == "exact" and row2.hovered and said[2]:find("pointer reached", 1, true))
     event("PLAYER_TARGET_CHANGED")
     local logged = table.concat(addon.probeLog, " | ")
     assert(logged:find("hover", 1, true) and logged:find("targeted that enemy", 1, true))
     mouseover = "nameplate1"
     addon.CheckZoneHover()
+    assert(row2.zoneGuard.shown and row2.zoneGuard.mouseClick)
     assert(row2.zoneLook == "other", "A strip leading to another enemy must show red")
     over, units.mouseover, mouseover = nil, nil, nil
     addon.CheckZoneHover()
@@ -647,10 +697,142 @@ do
     print = realPrint
     UnitIsUnit = normalIsUnit
 
+    -- The public size API may cap the request. Only the accepted size is
+    -- tried on individual plates and the game-wide setting is restored.
+    UIParent:SetSize(900, 600)
+    local globalW, globalH, calls = 140, 50, 0
+    C_NamePlate.GetNamePlateSize = function() return globalW, globalH end
+    C_NamePlate.SetNamePlateSize = function(w, h)
+        calls = calls + 1
+        globalW, globalH = math.min(w, 800), math.min(h, 300)
+    end
+    combat = true
+    assert(addon.ProbeScreenSize():find("outside combat") and calls == 0)
+    combat = false
+    assert(addon.ProbeScreenSize():find("800.0x300.0", 1, true))
+    assert(calls == 2 and globalW == 140 and globalH == 50)
+    assert(plates.nameplate1.width == 800 and plates.nameplate1.height == 300)
+    C_NamePlate.SetNamePlateSize = function() error("unavailable") end
+    assert(addon.ProbeScreenSize():find("refused") and globalW == 140)
+
     -- Turned off in the options: every nameplate gets WoW's own area back.
     db.exactStrip = false
     addon.ApplyExactStrip()
     for i = 1, 4 do assert(plates["nameplate" .. i].hit[1] == "wow") end
+    for i = 1, 4 do
+        local p = plates["nameplate" .. i]
+        assert(p.width == 140 and p.height == 50 and p.UnitFrame.allPoints == p)
+    end
+    -- Pack mode shares a cursor across rows and handles both click edges.
+    db.cyclePacks = true
+    local originalSame = UnitIsUnit
+    local aliases = {pettarget = "nameplate1", party1target = "nameplate2", party2target = "nameplate1"}
+    units.pettarget, units.party1target, units.party2target = "Snapjaw", "Snapjaw", "Snapjaw"
+    units.party3target = "Snapjaw Scout"
+    UnitIsUnit = function(a, b) return originalSame(aliases[a] or a, aliases[b] or b) end
+    addon.RefreshNow()
+    local function press(i, expectedRef)
+        local r = assert(rowFor("nameplate" .. i))
+        local b = assert(r.actionButton)
+        assert(not r.zoneToken and not r.mouseClick and b.acceptsClicks)
+        b.scripts.PreClick(b, "LeftButton", true)
+        local action = b.attrs.macrotext1
+        if expectedRef then
+            assert(action == "/target [nocombat,@" .. expectedRef .. ",harm,nodead]\n/targetexact [combat] Snapjaw", action)
+        else
+            assert(action == "/targetexact Snapjaw", action)
+        end
+        b.scripts.PreClick(b, "LeftButton", false)
+        assert(b.attrs.macrotext1 == action, "Release advanced a second time")
+        b.scripts.PostClick(b, "LeftButton", false)
+        assert(b.attrs.macrotext1 == "/targetexact Snapjaw")
+    end
+    press(1, "pettarget")
+    press(2, "party1target")
+    press(1, nil)
+    press(1, "pettarget")
+    local b = assert(rowFor("nameplate1").actionButton)
+    b.scripts.PreClick(b, "LeftButton", true)
+    units.party1target = "Snapjaw Scout"
+    aliases.party1target = nil
+    b.scripts.PreClick(b, "LeftButton", false)
+    assert(b.attrs.macrotext1 == "/targetexact Snapjaw", "A reassigned reference could select another type")
+    b.scripts.PostClick(b, "LeftButton", false)
+    b.scripts.PreClick(b, "LeftButton", true)
+    local originalPack = b.pack
+    b.pack = {name = "Snapjaw Scout"}
+    b.scripts.PreClick(b, "LeftButton", false)
+    assert(b.attrs.macrotext1 == "", "Changing the pack during a press must cancel it")
+    b.pack = originalPack
+    b.scripts.PostClick(b, "LeftButton", false)
+    combat = true
+    press(1, nil)
+    combat = false
+    UnitIsUnit = originalSame
+    units.pettarget, units.party1target, units.party2target, units.party3target = nil, nil, nil, nil
+    addon.RefreshNow()
+    press(1, nil)
+    local first = assert(rowFor("nameplate1"))
+    local position, tag = first.position, first.tag
+    for i = 4, 2, -1 do
+        units["nameplate" .. i] = nil
+        event("NAME_PLATE_UNIT_REMOVED", "nameplate" .. i)
+        assert(first.name.txt == "Snapjaw")
+        assert(first.position == position and first.tag == tag)
+    end
+    -- Start with separate contacts, then let two names collide in combat.
+    -- Frozen click slots must not act for the member that used to be there.
+    local function put(n, name)
+        local unit = "nameplate" .. n
+        units[unit] = name
+        newPlate(unit)
+        event("NAME_PLATE_UNIT_ADDED", unit)
+    end
+    units.nameplate1 = "Ash"
+    put(2, "Cinder")
+    put(3, "Oak")
+    put(4, "Birch")
+    local oakTag = rowFor("nameplate3").tag
+    combat = true
+    units.nameplate3 = "Ash"
+    addon.RefreshNow()
+    local ash1, ash2 = rowFor("nameplate1"), rowFor("nameplate3")
+    local group = assert(ash1.card)
+    assert(ash1.parent == group and ash2.parent == group and group.title.txt == "Ash")
+    assert(ash1.cardHead and not ash2.cardHead and ash2.position == ash1.position + 1)
+    assert(not ash1.name.shown and not ash2.name.shown and ash2.tag == oakTag)
+    assert(not ash2.actionButton and ash2.mouseClick, "Moved row let the old slot select Cinder")
+    assert(not rowFor("nameplate2").card and rowFor("nameplate2").name.shown)
+    combat = false
+    units.nameplate4 = "Cinder"
+    event("PLAYER_REGEN_ENABLED")
+    local c1, c2 = rowFor("nameplate2"), rowFor("nameplate4")
+    assert(c1.card and c1.card ~= group and c1.card == c2.card and c1.card.title.txt == "Cinder")
+    for i = 1, 4 do
+        local r = rowFor("nameplate" .. i)
+        assert(r.actionButton.smartContact.plate == r.plateToken)
+    end
+    -- A pack across a column boundary shows each member once under its heading.
+    for i = 1, 14 do put(i, "Ash") end
+    local tags, cards = {}, {}
+    for i = 1, 14 do
+        local r = assert(rowFor("nameplate" .. i))
+        assert(r:IsVisible() and r.parent == r.card and r.card.title.txt == "Ash")
+        assert(r.cardHead == ((r.position - 1) % 12 == 0))
+        assert(not tags[r.tag])
+        tags[r.tag], cards[r.card] = true, true
+    end
+    local numberOfCards = 0
+    for _ in pairs(cards) do numberOfCards = numberOfCards + 1 end
+    assert(numberOfCards == 2)
+    for i = 2, 14 do
+        units["nameplate" .. i] = nil
+        event("NAME_PLATE_UNIT_REMOVED", "nameplate" .. i)
+    end
+    local remaining = rowFor("nameplate1")
+    assert(not remaining.card and remaining.name.shown and remaining.name.txt == "Ash")
+    for card in pairs(cards) do assert(not card.shown) end
+    C_Timer.After = normalAfter
     db.exactStrip = nil
     C_NamePlate.GetNamePlateForUnit = noop
 end

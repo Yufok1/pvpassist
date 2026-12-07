@@ -1,28 +1,23 @@
 local _, addon = ...
 
--- Exact clicks, even among enemies that share a name. WoW Forever lets an
--- addon say where the mouse interacts with a nameplate
--- (NamePlate:SetAllHitTestPoints). Each enemy's nameplate mouse area is moved
--- onto its whole row: hovering the row is hovering that exact enemy, and
--- clicking it targets that enemy the way a click on its nameplate does. In
--- combat WoW allows the change only on the moment a nameplate first appears,
--- which is when the radar sets it.
-
+-- Experimental row targeting. WoW decides which nameplate receives a click.
 local helpers = {}   -- token -> frame the plate's mouse area follows
 local armed = {}     -- token -> plate frame whose mouse area follows its helper
 local saved = {}     -- plate frame -> WoW's own mouse area anchors (false if unreadable)
 local ours = setmetatable({}, { __mode = "k" })  -- plate frames pointing at a strip
 local zoneRows = {}
-local bounded = setmetatable({}, { __mode = "k" })  -- plate frames whose stacking bounds are ours
+local layouts = {} -- plate -> original dimensions and the visible unit frame
+local boxes = setmetatable({}, { __mode = "k" })
+local sizeSamples = 0
+local trialWidth, trialHeight = 512, 256
 
--- Bump when the experiment changes: it gets one fresh trial.
-addon.ExactTrial = 3
+addon.ExactTrial = 4
 
 local function publicTrue(value) return not issecretvalue(value) and value == true end
 
 -- Battlegrounds and dungeons hide nameplate frames from addons.
 function addon.ExactStripOn()
-    if not addon.Get("exactStrip") then return false end
+    if not addon.Get("exactStrip") or addon.Get("hidden") or addon.Get("radarOnly") then return false end
     local inInstance = IsInInstance and IsInInstance()
     return not publicTrue(inInstance)
 end
@@ -51,7 +46,7 @@ local function park(h)
     h:ClearAllPoints()
     h:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -50 - h.spot * 4, -50)
     h:SetSize(1, 1)
-    h.row = nil
+    h.row, h.worldBar = nil, nil
 end
 
 local function helper(token)
@@ -65,39 +60,91 @@ local function helper(token)
     return h
 end
 
+local function size(frame)
+    local ok, w, h = pcall(frame.GetSize, frame)
+    if ok and not issecretvalue(w) and not issecretvalue(h)
+        and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+        return w, h
+    end
+end
+
+local function dimensions(frame)
+    local w, h = size(frame)
+    return w and ("%.1fx%.1f"):format(w, h) or "unavailable"
+end
+
+local function anchorBar(bar, region)
+    bar:ClearAllPoints()
+    bar:SetAllPoints(region)
+end
+
+local function restoreLayout(plate)
+    local layout = layouts[plate]
+    if not layout or InCombatLockdown() then return end
+    local resized = pcall(plate.SetSize, plate, layout.w, layout.h)
+    -- Blizzard pools unit frames independently of their base plates.
+    local anchored = plate.UnitFrame ~= layout.bar or pcall(anchorBar, layout.bar, plate)
+    if resized and anchored then layouts[plate] = nil end
+end
+
+-- Each eligible plate is enlarged individually so friendly plates and the
+-- client's global nameplate preferences keep their normal click areas.
+local function prepareLayout(token, plate)
+    if InCombatLockdown() or layouts[plate] or not ours[plate] then return end
+    local bar = plate.UnitFrame
+    if type(bar) ~= "table" then return end
+    local w, h = size(plate)
+    local bw, bh = size(bar)
+    if not w or not bw then return end
+    local box = boxes[plate]
+    if not box then
+        box = CreateFrame("Frame", nil, plate)
+        box:EnableMouse(false)
+        box:SetPoint("BOTTOM", plate, "BOTTOM")
+        boxes[plate] = box
+    end
+    local layout = { w = w, h = h, bar = bar, token = token }
+    layouts[plate] = layout
+    local ok, err = pcall(function()
+        box:SetSize(bw, bh)
+        anchorBar(bar, box)
+        plate:SetSize(math.max(w, trialWidth), math.max(h, trialHeight))
+        if plate.SetStackingBoundsFrame then plate:SetStackingBoundsFrame(bar) end
+        -- A resize can reapply the stock mouse area. Finish with this row.
+        if plate.ClearAllHitTestPoints then plate:ClearAllHitTestPoints() end
+        plate:SetAllHitTestPoints(helpers[token])
+    end)
+    if not ok then
+        restoreLayout(plate)
+        note(token, err)
+        return
+    end
+    if sizeSamples < 4 then
+        sizeSamples = sizeSamples + 1
+        local immediate = dimensions(plate)
+        C_Timer.After(0.25, function()
+            if layouts[plate] == layout and armed[token] == plate and plate.UnitFrame == bar then
+                addon.Probe(("plate size %s: before %.1fx%.1f, requested %.1fx%.1f, immediate %s, after 0.25s %s, bar %s (was %.1fx%.1f)"):format(
+                    token, w, h, math.max(w, trialWidth), math.max(h, trialHeight), immediate, dimensions(plate), dimensions(bar), bw, bh))
+            end
+        end)
+    end
+end
+
 local function restore(plate)
+    restoreLayout(plate)
     local anchors = saved[plate]
     if not (anchors and pcall(plate.SetHitTestPoints, plate, anchors)) then
         pcall(plate.SetAllHitTestPoints, plate, plate)
     end
-    if bounded[plate] then
-        local unitFrame = type(plate.UnitFrame) == "table" and plate.UnitFrame or plate
-        pcall(plate.SetStackingBoundsFrame, plate, unitFrame)
-        bounded[plate] = nil
-    end
-    ours[plate] = nil
-end
-
--- Experiment 2: WoW clamps a nameplate's mouse area to "the bounds of the
--- nameplate". The stacking bounds frame may be what defines them, so the
--- row becomes that frame too.
-local boundsLogged = 0
-local function setBounds(token, plate, h)
-    if not plate.SetStackingBoundsFrame then return end
-    local ok, err = pcall(plate.SetStackingBoundsFrame, plate, h)
-    if ok then bounded[plate] = true end
-    if boundsLogged < 3 then
-        boundsLogged = boundsLogged + 1
-        addon.Probe(("exact click bounds %s: %s (combat=%s)"):format(
-            token, ok and "set to row" or ("refused: " .. tostring(err)), tostring(InCombatLockdown())))
-    end
+    saved[plate], ours[plate] = nil, nil
 end
 
 -- On a nameplate's first moment (any time) or outside combat.
 function addon.ArmPlate(token)
     local plate = plateFrame(token)
     if not plate then return end
-    if not addon.ExactStripOn() then
+    if not addon.ExactStripOn() or not publicTrue(UnitCanAttack("player", token)) then
         -- A recycled plate still pointing at a strip gets WoW's own area back.
         if ours[plate] then
             local ok, can = pcall(plate.CanChangeHitTestPoints, plate)
@@ -105,7 +152,14 @@ function addon.ArmPlate(token)
         end
         return
     end
-    if armed[token] == plate then return end
+    local layout = layouts[plate]
+    if layout and (layout.token ~= token or layout.bar ~= plate.UnitFrame) then
+        restoreLayout(plate)
+    end
+    if armed[token] == plate and ours[plate] == token then
+        prepareLayout(token, plate)
+        return
+    end
     if plate.CanChangeHitTestPoints then
         local ok, can = pcall(plate.CanChangeHitTestPoints, plate)
         if not ok or not publicTrue(can) then
@@ -117,28 +171,87 @@ function addon.ArmPlate(token)
         local ok, anchors = pcall(plate.GetHitTestPoints, plate)
         saved[plate] = ok and not issecretvalue(anchors) and type(anchors) == "table" and anchors or false
     end
-    addon.ProbePlateGeometry(token, plate)
     local h = helper(token)
     local ok, err = pcall(plate.SetAllHitTestPoints, plate, h)
     if ok then
-        armed[token], ours[plate] = plate, true
-        setBounds(token, plate, h)
+        armed[token], ours[plate] = plate, token
+        prepareLayout(token, plate)
     else
         note(token, err)
     end
 end
 
 function addon.ReleasePlate(token)
+    local plate = armed[token]
+    if plate and ours[plate] == token and not InCombatLockdown() then restore(plate) end
     armed[token] = nil
     if helpers[token] then park(helpers[token]) end
 end
 
+-- A removal in lockdown parks the proxy immediately. Once combat ends,
+-- restore frames that were released or recycled without another add event.
+function addon.RestoreReleasedPlates()
+    if InCombatLockdown() then return end
+    for plate, token in pairs(ours) do
+        if armed[token] ~= plate or plateFrame(token) ~= plate then restore(plate) end
+    end
+end
+
 -- Outside combat: give every nameplate WoW's own mouse area back.
 function addon.DisarmAll()
-    for token, plate in pairs(armed) do
-        restore(plate)
-        addon.ReleasePlate(token)
+    for token in pairs(armed) do addon.ReleasePlate(token) end
+    for plate in pairs(ours) do restore(plate) end
+    for plate in pairs(layouts) do restoreLayout(plate) end
+end
+
+-- Ask the public game-wide size API what it accepts, then restore the
+-- original setting in the same Lua call, before another frame is drawn.
+-- Only the accepted dimensions are used for the per-enemy persistence test.
+local function globalSize()
+    local ok, w, h = pcall(C_NamePlate.GetNamePlateSize)
+    if ok and not issecretvalue(w) and not issecretvalue(h)
+        and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then
+        return w, h
     end
+end
+
+function addon.ProbeScreenSize()
+    if InCombatLockdown() then return "Run the size probe outside combat." end
+    if not addon.ExactStripOn() then return "Enable Exact clicks and show the targeting window outside an instance first." end
+    local sw, sh = size(UIParent)
+    local oldW, oldH = globalSize()
+    if not sw or not oldW or not C_NamePlate.SetNamePlateSize then
+        return "The client did not expose the nameplate or screen dimensions."
+    end
+    addon.DisarmAll()
+    -- The plate grows up from its bottom center. Twice the screen width
+    -- covers a window across the screen if the client accepts the request.
+    local wantedW, wantedH = math.ceil(sw * 2), math.ceil(sh)
+    local ok = pcall(C_NamePlate.SetNamePlateSize, wantedW, wantedH)
+    local acceptedW, acceptedH = globalSize()
+    if acceptedW ~= oldW or acceptedH ~= oldH then
+        pcall(C_NamePlate.SetNamePlateSize, oldW, oldH)
+        local restoredW, restoredH = globalSize()
+        if restoredW ~= oldW or restoredH ~= oldH then
+            addon.Probe("screen-size probe: could not confirm restoration of the original nameplate size")
+            GoblinEyeTargetWatchDB.exactStrip = false
+            addon.ApplyExactStrip()
+            return "The client did not confirm restoration of its original nameplate size. Exact clicks are off; reload the UI."
+        end
+    end
+    local message
+    if ok and acceptedW and (acceptedW ~= oldW or acceptedH ~= oldH) then
+        trialWidth, trialHeight = acceptedW, acceptedH
+        sizeSamples = 0
+        message = ("Requested %dx%d, client accepted %.1fx%.1f. Delayed plate and bar sizes will be logged."):format(
+            wantedW, wantedH, acceptedW, acceptedH)
+    else
+        message = ("Requested %dx%d. Client refused or retained its original %.1fx%.1f size."):format(
+            wantedW, wantedH, oldW, oldH)
+    end
+    addon.Probe("screen-size probe: " .. message)
+    addon.ApplyExactStrip()
+    return message
 end
 
 -- The row's mouse area for its enemy, and an outline that shows on hover:
@@ -148,7 +261,22 @@ function addon.AddZone(row, width)
     local z = CreateFrame("Frame", nil, row)
     z:SetAllPoints()
     z:EnableMouse(false)
-    row.zone, row.zoneWidth = z, width
+    -- A click-only child can absorb a miss without taking mouse motion
+    -- away from the underlying world plate that supplies the mouseover unit.
+    local guard = CreateFrame("Frame", nil, row)
+    guard:SetAllPoints(z)
+    guard:SetMouseClickEnabled(true)
+    guard:SetMouseMotionEnabled(false)
+    guard:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" or not row.zoneToken then return end
+        local same = publicTrue(UnitIsUnit("mouseover", row.zoneToken))
+        local other = publicTrue(UnitExists("mouseover"))
+        addon.Probe(("blocked row %s (%s): mouseover %s, combat=%s"):format(
+            tostring(row.tag), row.zoneToken, same and "matched at press" or (other and "different" or "empty"),
+            tostring(InCombatLockdown())))
+    end)
+    guard:Hide()
+    row.zone, row.zoneWidth, row.zoneGuard = z, width, guard
     row.zoneLines = {}
     for i, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
         local t = row:CreateTexture(nil, "OVERLAY")
@@ -187,8 +315,13 @@ end
 -- that area is on this row. Returns true when the row clicks exactly.
 function addon.SetRowZone(row, token)
     if not row.zone then return false end
-    local live = token and armed[token] and armed[token] == plateFrame(token) and addon.ExactStripOn()
-    row.zoneToken = live and token or nil
+    local live = token and armed[token] and armed[token] == plateFrame(token) and ours[armed[token]] == token and addon.ExactStripOn()
+    local nextToken = live and token or nil
+    if row.zoneToken ~= nextToken then
+        row.zoneGuard:SetShown(nextToken ~= nil)
+        setLook(row, nil)
+    end
+    row.zoneToken = nextToken
     if live then
         row:SetHitRectInsets(0, row.zoneWidth, 0, 0)
     else
@@ -204,19 +337,28 @@ function addon.PlaceZones(plateRow)
     for token, h in pairs(helpers) do
         local row = plateRow[token]
         if row and row.zoneToken == token then
-            if h.row ~= row then
+            if h.row ~= row or h.worldBar then
                 h:ClearAllPoints()
                 h:SetAllPoints(row.zone)
-                h.row = row
+                h.row, h.worldBar = row, nil
             end
-        elseif h.row then
+        elseif row and row.nativePlate == token and armed[token] and ours[armed[token]] == token then
+            -- This row has a secure action. Return the plate mouse area to
+            -- the visible world bar while its invisible base is enlarged.
+            local bar = armed[token].UnitFrame
+            if bar and h.worldBar ~= bar then
+                h:ClearAllPoints()
+                h:SetAllPoints(bar)
+                h.row, h.worldBar = nil, bar
+            elseif not bar and (h.row or h.worldBar) then park(h) end
+        elseif h.row or h.worldBar then
             park(h)
         end
     end
 end
 
 -- Hover feedback and a record of what WoW did, for the probe log.
-local hoverRow, hoverSince, hoverState, reported
+local hoverRow, hoverToken, hoverSince, hoverState, reported
 local hits, misses, logged, announced = 0, 0, 0, false
 
 local function focusNote(token)
@@ -258,9 +400,9 @@ local function record(state, row)
     local okShown, shown = false, nil
     if plate then okShown, shown = pcall(plate.IsVisible, plate) end
     local visible = okShown and publicTrue(shown)
-    if state == "exact" or state == "other" then
+    if state == "exact" then
         hits = hits + 1
-    elseif visible or not okShown then
+    elseif state == "other" or visible or not okShown then
         misses = misses + 1
     end
     if logged < 30 then
@@ -272,7 +414,7 @@ local function record(state, row)
     end
     if state == "exact" and not announced then
         announced = true
-        print("Goblin Eye: exact clicks work. Click a row to target that exact enemy.")
+        print("Goblin Eye: the pointer reached this row's enemy.")
     end
     if hits == 0 and misses >= 8 and not InCombatLockdown() and addon.Get("exactStrip") then
         GoblinEyeTargetWatchDB.exactStrip = false
@@ -297,16 +439,17 @@ function addon.CheckZoneHover()
     for _, r in ipairs(zoneRows) do
         if r.zoneToken and r:IsVisible() and r.zone:IsMouseOver() then row = r break end
     end
-    if row ~= hoverRow then
+    local token = row and row.zoneToken
+    if row ~= hoverRow or token ~= hoverToken then
         if hoverRow then
+            hoverRow.zoneGuard:SetShown(hoverRow.zoneToken ~= nil)
             setLook(hoverRow, nil)
             leave(hoverRow)
         end
-        hoverRow, hoverSince, hoverState, reported = row, GetTime(), nil, false
+        hoverRow, hoverToken, hoverSince, hoverState, reported = row, token, GetTime(), nil, false
         if row then enter(row) end
     end
     if not row then return end
-    local token = row.zoneToken
     local state
     if publicTrue(UnitIsUnit("mouseover", token)) then
         state = "exact"
@@ -317,6 +460,7 @@ function addon.CheckZoneHover()
     end
     if state ~= hoverState then
         hoverState = state
+        row.zoneGuard:SetShown(state ~= "exact")
         setLook(row, state)
     end
     if not reported and (state ~= "none" or GetTime() - hoverSince > 0.4) then
@@ -334,6 +478,7 @@ driver:SetScript("OnUpdate", function(self, elapsed)
     acc = 0
     local ok, err = pcall(addon.CheckZoneHover)
     if not ok then
+        if hoverRow then hoverRow.zoneGuard:SetShown(hoverRow.zoneToken ~= nil) end
         self:SetScript("OnUpdate", nil)
         addon.Probe("exact click hover check stopped: " .. tostring(err))
     end
@@ -347,70 +492,12 @@ events:SetScript("OnEvent", function()
     clicksLogged = clicksLogged + 1
     local token = hoverRow.zoneToken
     local result = token and publicTrue(UnitIsUnit("target", token)) and "that enemy" or "a different unit"
-    addon.Probe(("exact click %s: targeted %s, combat=%s"):format(
+    addon.Probe(("target change over row %s: targeted %s, combat=%s"):format(
         tostring(hoverRow.tag), result, tostring(InCombatLockdown())))
 end)
 
 function addon.ResetZoneStats()
     hits, misses, logged, announced = 0, 0, 0, false
-end
-
-local function describe(frame)
-    if type(frame) ~= "table" then return "absent" end
-    local okName, name = pcall(frame.GetName, frame)
-    local okType, kind = pcall(frame.GetObjectType, frame)
-    return (okName and tostring(name) or "name?") .. " " .. (okType and tostring(kind) or "type?")
-end
-
--- A value as text, marking secret ones instead of touching them.
-local function show(value)
-    if issecretvalue(value) then return "secret" end
-    if type(value) == "number" then return ("%.1f"):format(value) end
-    if type(value) == "table" then return describe(value) end
-    return tostring(value)
-end
-
--- Once per session, on the first nameplate armed outside combat: what an
--- addon may do to a nameplate's frame, for the next experiments. Every
--- change is undone on the spot, before the screen draws.
-local geometryProbed = false
-function addon.ProbePlateGeometry(token, plate)
-    if geometryProbed or InCombatLockdown() then return end
-    geometryProbed = true
-    local parts = {}
-    local function add(label, ok, ...)
-        if not ok then parts[#parts + 1] = label .. "=refused" return end
-        local values = {}
-        for i = 1, select("#", ...) do values[i] = show((select(i, ...))) end
-        parts[#parts + 1] = label .. "=" .. table.concat(values, ",")
-    end
-    add("points", pcall(plate.GetNumPoints, plate))
-    add("point1", pcall(plate.GetPoint, plate, 1))
-    local okSize, w, h = pcall(plate.GetSize, plate)
-    add("size", okSize, w, h)
-    if okSize and type(w) == "number" and type(h) == "number" and not issecretvalue(w) and not issecretvalue(h) then
-        local okSet = pcall(plate.SetSize, plate, w * 8, h * 8)
-        if okSet then add("size x8", pcall(plate.GetSize, plate)) else add("size x8", false) end
-        pcall(plate.SetSize, plate, w, h)
-    end
-    local okScale, scale = pcall(plate.GetScale, plate)
-    if okScale and type(scale) == "number" and not issecretvalue(scale) then
-        local okSet = pcall(plate.SetScale, plate, scale * 4)
-        if okSet then add("scale x4", pcall(plate.GetScale, plate)) else add("scale x4", false) end
-        pcall(plate.SetScale, plate, scale)
-    end
-    local unitFrame = type(plate.UnitFrame) == "table" and plate.UnitFrame or nil
-    if unitFrame then
-        add("unitframe points", pcall(unitFrame.GetNumPoints, unitFrame))
-        add("unitframe point1", pcall(unitFrame.GetPoint, unitFrame, 1))
-        add("unitframe size", pcall(unitFrame.GetSize, unitFrame))
-    end
-    for _, name in ipairs({ "nameplateGlobalScale", "nameplateMinScale", "nameplateMaxScale", "nameplateLargerScale",
-        "nameplateSelectedScale", "nameplateOverlapV", "nameplateOtherTopInset", "nameplateOtherBottomInset" }) do
-        local ok, value = pcall(C_CVar.GetCVar, name)
-        parts[#parts + 1] = name .. "=" .. (ok and tostring(value) or "refused")
-    end
-    addon.Probe(("plate geometry %s: %s"):format(token, table.concat(parts, " ")))
 end
 
 -- What this client offers, once per session, for the next round of ideas.

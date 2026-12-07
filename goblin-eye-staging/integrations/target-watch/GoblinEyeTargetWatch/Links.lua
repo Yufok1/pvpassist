@@ -435,6 +435,7 @@ function addon.HighlightPlate(token)
     if not token or effect == "off" then return end
     local plate = C_NamePlate.GetNamePlateForUnit(token)
     if not plate or plate:IsForbidden() then return end
+    plate = plate.UnitFrame or plate
     pcall(lock.ClearAllPoints, lock)
     if pcall(lock.SetPoint, lock, "TOPLEFT", plate, "TOPLEFT", -8, 8)
         and pcall(lock.SetPoint, lock, "BOTTOMRIGHT", plate, "BOTTOMRIGHT", 8, -8) then
@@ -498,6 +499,7 @@ function addon.MarkPlate(token, label, color, isTarget, hovered)
         addon.UnmarkPlate(token)
         return
     end
+    plate = plate.UnitFrame or plate
     local m = markers[token]
     if not m then
         m = table.remove(markerPool) or newMarker()

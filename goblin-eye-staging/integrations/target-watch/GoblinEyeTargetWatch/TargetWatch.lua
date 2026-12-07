@@ -159,6 +159,83 @@ for index = 1, pageSize do
     rows[index]:SetPoint("TOPLEFT", anchor, "TOPLEFT", rowPoint(index))
 end
 
+-- A card contains the actual member rows. Its heading fits inside the
+-- first slot, so secure click rectangles retain their native coordinates.
+local packCards = {}
+local function rowAnchor(region, row, point, x, y)
+    region:ClearAllPoints()
+    region:SetPoint(point, row, point, x, y)
+end
+
+local function styleMember(row, card, head)
+    if row.card == card and row.cardHead == head then return end
+    row.card, row.cardHead = card, head
+    row:SetParent(card or panel)
+    row.name:SetShown(not card)
+    local y = card and (head and -18 or -7) or -3
+    rowAnchor(row.key, row, "TOPLEFT", card and 12 or 7, y - 2)
+    rowAnchor(row.identity, row, "TOPLEFT", card and 44 or 35, card and y or -21)
+    rowAnchor(row.range, row, "TOPRIGHT", -12, y - 2)
+    rowAnchor(row.health, row, "TOPLEFT", card and 44 or 35, y - 14)
+    row.health:SetWidth(card and 299 or 309)
+    rowAnchor(row.cast, row, "TOPLEFT", card and 44 or 35, card and y - 18 or -34)
+    row.cast:SetHeight(card and 11 or 13)
+    rowAnchor(row.detail, row, "TOPRIGHT", -12, card and y - 17 or -21)
+    row.surface:ClearAllPoints()
+    row.surface:SetPoint("TOPLEFT", row, "TOPLEFT", card and 8 or 0, head and -15 or 0)
+    row.surface:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", card and -3 or 0, 0)
+end
+
+local function layoutGroups(displayed)
+    local i, used = 1, 0
+    while i <= #displayed do
+        local first = displayed[i]
+        if first.packSize and first.packSize > 1 then
+            local last = i
+            while last < #displayed and last % perColumn ~= 0
+                and displayed[last + 1].mobName == first.mobName do last = last + 1 end
+            used = used + 1
+            local card = packCards[used]
+            if not card then
+                card = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+                card:EnableMouse(false)
+                card:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1})
+                card:SetBackdropColor(0.04, 0.14, 0.11, 0.98)
+                card:SetBackdropBorderColor(0.28, 0.63, 0.45, 1)
+                -- The heading is above the row artwork and passes clicks through.
+                local strip = CreateFrame("Frame", nil, card)
+                strip:SetFrameStrata("DIALOG")
+                strip:SetFrameLevel(100)
+                strip:EnableMouse(false)
+                strip:SetPoint("TOPLEFT", 2, -1)
+                strip:SetPoint("TOPRIGHT", -2, -1)
+                strip:SetHeight(14)
+                local fill = strip:CreateTexture(nil, "BACKGROUND")
+                fill:SetAllPoints()
+                fill:SetColorTexture(0.06, 0.20, 0.14, 1)
+                card.title = textAt(strip, "GameFontHighlightSmall", "TOPLEFT", 8, 0, panelWidth - 44, "LEFT")
+                packCards[used] = card
+            end
+            local x, y = rowPoint(i)
+            if card.x ~= x or card.y ~= y then
+                card:ClearAllPoints()
+                card:SetPoint("TOPLEFT", anchor, "TOPLEFT", x, y)
+                card.x, card.y = x, y
+            end
+            card:SetSize(panelWidth - 16, (last - i + 1) * rowPitch - 3)
+            card.title:SetText(first.mobName)
+            card:Show()
+            for j = i, last do styleMember(rows[j], card, j == i) end
+            i = last + 1
+        else
+            styleMember(rows[i], nil, false)
+            i = i + 1
+        end
+    end
+    for j = #displayed + 1, visibleRows do styleMember(rows[j], nil, false) end
+    for j = used + 1, #packCards do packCards[j]:Hide() end
+end
+
 local function publicTrue(value)
     return not issecretvalue(value) and value == true
 end
@@ -177,13 +254,17 @@ end
 local function updateDirection(row)
     local label = row.roleLabel
     if row.pinned then label = label and ("Pin · " .. label) or "Pinned" end
-    -- Window clicks reach what your camera faces, so a click button for an
-    -- enemy behind the camera says how to make it work.
     local behind = row.plateToken and behindCamera(row.plateToken)
-    local direction = behind and (row.actionButton and "Swing camera to click" or "Behind camera") or ""
+    local direction = behind and "Behind camera" or ""
     local who = row.plateToken or row.shownUnit
     if who and publicTrue(UnitIsUnit(who .. "target", "player")) then
         direction = "|cffff4040Targeting you|r" .. ((direction and direction ~= "") and (" · " .. direction) or "")
+    end
+    if row.card then
+        row.contacts:Hide()
+        if direction ~= "" then label = direction end
+    else
+        row.contacts:Show()
     end
     row.contacts:SetText(direction or "")
     row.detail:SetText(label or "")
@@ -274,39 +355,78 @@ local recentSeen, recentPlayer = {}, {}
 local recentWindow = 600
 
 local function spareNames(listed, limit, now)
-    local fresh, again = {}, {}
+    local names = {}
     for name, seen in pairs(recentSeen) do
         if now - seen > recentWindow then
             recentSeen[name], recentPlayer[name] = nil, nil
-        elseif listed[name] then
-            -- Listed now: a second copy may join the fight.
-            again[#again+1] = name
-        else
-            fresh[#fresh+1] = name
-        end
-    end
-    local function newest(a, b) return recentSeen[a] > recentSeen[b] end
-    table.sort(fresh, newest)
-    table.sort(again, newest)
-    local names = {}
-    for _, list in ipairs({ fresh, again }) do
-        for _, name in ipairs(list) do
-            if #names >= limit then return names end
+        elseif not listed[name] then
             names[#names+1] = name
         end
     end
+    table.sort(names, function(a, b) return recentSeen[a] > recentSeen[b] end)
+    while #names > limit do table.remove(names) end
     return names
 end
 
-local function syncIndividualButtons(roster)
-    local buttons = addon.GetTargets()
-    if not buttons then return end
-    local counts = {}
-    local now = GetTime()
+-- Count readable names on the deduplicated roster before assigning slots.
+-- Names used for targeting stay separate from the pack label shown on screen.
+local function countContacts(roster)
+    local counts, mobs = {}, {}
     for _, c in ipairs(roster) do
         c.name = plainName(c.unit)
         if c.name then
             counts[c.name] = (counts[c.name] or 0) + 1
+            local player = UnitIsPlayer(c.plate or c.unit)
+            if not issecretvalue(player) and not player then
+                c.mobName = c.name
+                mobs[c.name] = (mobs[c.name] or 0) + 1
+            end
+        end
+    end
+    for _, c in ipairs(roster) do
+        c.duplicateName = c.name and counts[c.name] > 1
+        c.packSize = c.mobName and mobs[c.mobName]
+    end
+    return counts
+end
+
+local packCursor = {}
+
+-- Keep the first member's place in the ordering and bring its namesakes
+-- beside it. Pack members keep their world numbers as distances change.
+local function groupContacts(list)
+    local byName, order = {}, {}
+    for _, c in ipairs(list) do
+        local name = c.mobName
+        local group = name and byName[name]
+        if not group then
+            group = {}
+            order[#order + 1] = group
+            if name then byName[name] = group end
+        end
+        group[#group + 1] = c
+    end
+    local index = 0
+    for _, group in ipairs(order) do
+        if #group > 1 then
+            table.sort(group, function(a, b)
+                if a.id ~= b.id then return a.id < b.id end
+                return a.unit < b.unit
+            end)
+        end
+        for _, c in ipairs(group) do
+            index = index + 1
+            list[index] = c
+        end
+    end
+end
+
+local function syncIndividualButtons(roster, counts)
+    local buttons = addon.GetTargets()
+    if not buttons then return end
+    local now = GetTime()
+    for _, c in ipairs(roster) do
+        if c.name then
             recentSeen[c.name] = now
             recentPlayer[c.name] = publicTrue(UnitIsPlayer(c.plate or c.unit))
         end
@@ -342,6 +462,31 @@ local function syncIndividualButtons(roster)
             if publicTrue(UnitIsUnit(ref, unit)) then return ref end
         end
     end
+    local packs = {}
+    if addon.Get("cyclePacks") then
+        for _, c in ipairs(roster) do
+            if c.packSize and c.packSize > 1 then
+                local group = packs[c.mobName]
+                if not group then
+                    group = {name = c.mobName, members = {}}
+                    packs[c.mobName] = group
+                end
+                local unit = c.plate or c.unit
+                local ref = match(stable, unit) or match(volatileRefs(), unit)
+                group.members[#group.members+1] = {unit = unit, ref = ref, id = c.id,
+                    key = tracked[c.plate] or unit}
+            end
+        end
+        for _, group in pairs(packs) do
+            table.sort(group.members, function(a, b)
+                if a.id ~= b.id then return a.id < b.id end
+                return a.unit < b.unit
+            end)
+        end
+    end
+    for name in pairs(packCursor) do
+        if not packs[name] then packCursor[name] = nil end
+    end
     -- One page only: the twelve nearest enemies get rows, and ready rows fill
     -- whatever is left of it.
     local count = math.min(#buttons, #roster, pageSize)
@@ -351,6 +496,7 @@ local function syncIndividualButtons(roster)
     local spares = spareNames(counts, math.min(settings.spareSlots or defaultSpares, #buttons - count, room), now)
     local total = count + #spares
     local changed = false
+    local experiment = addon.ExactStripOn()
     for i, row in ipairs(buttons) do
         local slot = i <= total and i or nil
         row.slot = slot
@@ -363,10 +509,17 @@ local function syncIndividualButtons(roster)
         local action, cue = "", "Track only"
         row.combatRef, row.combatName, row.combatContact, row.spareName = nil, nil, nil, nil
         local spare = slot and not c and spares[i - count]
+        row.pack = c and packs[c.mobName] or nil
         if spare then
             row.combatName, row.spareName = spare, spare
             action = (recentPlayer[spare] and "/target " or "/targetexact ") .. spare
             cue = "Ready if it shows"
+        elseif row.pack then
+            row.combatContact, row.combatName = tracked[c.plate], c.mobName
+            action, cue = "/targetexact " .. c.mobName, "Pack · name only"
+            for _, member in ipairs(row.pack.members) do
+                if member.ref then cue = "Cycle pack"; break end
+            end
         elseif c then
             local unit = c.plate or c.unit
             local player = publicTrue(UnitIsPlayer(unit))
@@ -378,22 +531,22 @@ local function syncIndividualButtons(roster)
             if row.combatRef then
                 action, cue = "/target [@" .. row.combatRef .. ",harm,nodead]", "Direct target"
             elseif c.name then
-                row.combatName = c.name
-                if not player and counts[c.name] > 1 then
-                    -- WoW picks which copy a name lands on, from what the camera
-                    -- faces; one click always gives an immediate target.
-                    action, cue = "/targetexact " .. c.name, "Same name · aim camera"
+                if c.duplicateName and experiment then
+                    cue = "Shared name"
                 else
+                    row.combatName = c.name
                     action = (player and "/target " or "/targetexact ") .. c.name
-                    cue = player and "Target player" or "Target by name"
+                    cue = c.duplicateName and "Shared name · any copy" or (player and "Target player" or "Target by name")
                 end
             end
         end
+        row.allowSharedName = row.pack ~= nil or not experiment
         row.binding, row.bindingCue = action, cue
         -- A press released off the row never reaches PostClick, so a hold
         -- counts only while the left button is still down.
         if row.held and IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then row.held = nil end
         if not row.held and row:GetAttribute("macrotext1") ~= action then row:SetAttribute("macrotext1", action) end
+        addon.SetTargetClickable(row, not experiment or row:GetAttribute("macrotext1") ~= "")
         if spare then
             if addon.SetSpareSlot(row, slot) then changed = true end
         elseif addon.SetTargetSlot(row, slot ~= nil, false, slot) then
@@ -428,9 +581,9 @@ local function updateCast(row, unit)
     end
 end
 
-local function updateRow(row, unit, label, plateToken, range)
+local function updateRow(row, unit, label, plateToken, range, contactInfo)
     row.shownUnit = unit
-    local name = plainName(unit) or UnitName(unit)
+    local name = contactInfo.name or UnitName(unit)
     if exists(name) then
         row.name:SetText(name)
     else
@@ -644,7 +797,9 @@ refresh = function()
         if tracked[token] and publicTrue(UnitIsDeadOrGhost(token)) then tracked[token].dead = true end
     end
     addon.AlarmArrivals(settings, players)
-    syncIndividualButtons(roster)
+    local counts = countContacts(roster)
+    groupContacts(roster)
+    syncIndividualButtons(roster, counts)
     local buttons = addon.GetTargets()
     local individualView = buttons and buttons[1].individual
     -- Only the first N positions are on screen. A matching frozen binding
@@ -695,31 +850,55 @@ refresh = function()
     local plateRow = {}   -- nameplate token -> visible row for its world number
     -- Only live contacts receive a painted row and a mouse-motion region.
     -- The protected layer underneath handles clicks only.
-    local bindings = {}
+    local bindings, clickableSlots = {}, {}
     for _, button in ipairs(buttons or {}) do
+        if button.slot and button.acceptsClicks and button:IsShown() then clickableSlots[button.slot] = true end
         button.smartContact = assigned[button]
         if button.smartContact then bindings[button.slot] = button end
     end
-    local nextContact = 1
+    local displayed, nextContact = {}, 1
     for position = 1, visibleSlots do
-        local row, button = rows[position], bindings[position]
+        local button = bindings[position]
         local c = button and button.smartContact
         if not c then
             while covered[roster[nextContact]] do nextContact = nextContact + 1 end
             c = roster[nextContact]
             nextContact = nextContact + 1
         end
-        if row.actionButton ~= button or not row.position then
+        displayed[position] = c
+    end
+    if InCombatLockdown() then groupContacts(displayed) end
+    layoutGroups(displayed)
+    for position, c in ipairs(displayed) do
+        local row, button = rows[position], bindings[position]
+        if button and button.smartContact ~= c then
+            -- The painted slot moved while the protected action was frozen.
+            -- Only a prepared action for this very pack can serve its new row.
+            if button.pack and button.pack.name == c.mobName and c.packSize > 1 then
+                button.smartContact = c
+            else
+                button.smartContact, button = nil, nil
+            end
+        end
+        local shared = button and button.combatName and c.duplicateName or false
+        local ambiguous = shared and not button.allowSharedName
+        if row.actionButton ~= button or row.ambiguous ~= ambiguous or not row.position then
+            row.ambiguous = ambiguous
             row.actionButton = button
-            row:SetMouseClickEnabled(button == nil)
+            row:SetMouseClickEnabled(button == nil or ambiguous)
         end
         if row.position ~= position then
             row.position = position
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", anchor, "TOPLEFT", rowPoint(position))
         end
-        local exact = addon.SetRowZone(row, c.plate)
-        updateRow(row, c.unit, exact and "Exact click" or (button and button.bindingCue or c.role or "Track only"), c.plate, c.range)
+        -- An active secure button at this physical position would intercept
+        -- the click, even if combat reassigned its contact to a different row.
+        local zoneToken = c.plate
+        if clickableSlots[position] then zoneToken = nil end
+        row.nativePlate = button and button.acceptsClicks and not ambiguous and button.binding ~= "" and c.plate
+        local exact = addon.SetRowZone(row, zoneToken)
+        updateRow(row, c.unit, exact and "Nameplate click" or (ambiguous and "Shared name" or button and button.pack and (InCombatLockdown() and "Pack · name only" or button.bindingCue) or shared and "Shared name · any copy" or button and button.bindingCue or c.role or "Track only"), c.plate, c.range, c)
         if c.plate then plateRow[c.plate] = row end
     end
     addon.PlaceZones(plateRow)
@@ -798,9 +977,66 @@ local function extendDetection(force)
     end
 end
 
+-- Pick once per press across every row in this pack. All unidentified
+-- copies share one exact-name entry, so none can make the ring stall.
+local function memberAvailable(member, name)
+    local ref = member.ref
+    return ref and isEnemy(ref) and plainName(ref) == name
+        and publicTrue(UnitIsUnit(ref, member.unit))
+        and (type(member.key) ~= "table" or tracked[member.unit] == member.key)
+end
+
+local function nextPackMember(pack)
+    local choices, used = {}, {}
+    local needsName, current, previous = false, nil, nil
+    for _, member in ipairs(pack.members) do
+        if memberAvailable(member, pack.name) then
+            if not used[member.ref] then
+                used[member.ref] = true
+                choices[#choices+1] = member
+                if publicTrue(UnitIsUnit("target", member.unit)) then current = #choices end
+                if packCursor[pack.name] == member.key then previous = #choices end
+            end
+        else
+            needsName = true
+        end
+    end
+    if needsName then
+        choices[#choices+1] = false
+        if packCursor[pack.name] == false then previous = #choices end
+    end
+    if #choices == 0 then return end
+    local member = choices[(previous or current or 0) % #choices + 1]
+    packCursor[pack.name] = member and member.key or false
+    return member
+end
+
+local function applyPackPress(row)
+    local member = row.packPress
+    if not row.pack or row.pressName ~= row.pack.name then
+        row:SetAttribute("macrotext1", "")
+        row.clickAction = "cancelled: pack changed"
+        return
+    end
+    local action = row.binding
+    row.requestedLabel = row.pack.name .. " (any copy)"
+    if member and memberAvailable(member, row.pack.name) then
+        row.requestedLabel = type(member.key) == "table" and ("#" .. member.key.label) or member.unit
+        action = "/target [nocombat,@" .. member.ref .. ",harm,nodead]\n/targetexact [combat] " .. row.pack.name
+    end
+    if row:GetAttribute("macrotext1") ~= action then row:SetAttribute("macrotext1", action) end
+    row.clickAction = action:gsub("\n", " | ")
+end
+
 local function beforeClick(row, button, down)
-    if not down or button ~= "LeftButton" or not (row.individual or row.isPrevious) then return end
+    if button ~= "LeftButton" or not (row.individual or row.isPrevious) then return end
+    if not down then
+        if row.pressName and not InCombatLockdown() then applyPackPress(row) end
+        return
+    end
+    row.pressName, row.packPress = nil, nil
     row.clickBefore, row.clickGuid = plainName("target"), identity("target")
+    row.clickAction = row:GetAttribute("macrotext1") or ""
     local c = row.smartContact
     local plate = c and c.plate
     row.clickRange = c and c.range
@@ -809,6 +1045,12 @@ local function beforeClick(row, button, down)
     row.requestedLabel = c and (contact and ("#" .. contact.label) or c.unit) or row.combatName or row.combatRef
     if not row.individual or InCombatLockdown() then return end
     row.held = true
+    if row.pack and c and row.pack.name == c.mobName then
+        row.pressName = row.pack.name
+        row.packPress = nextPackMember(row.pack)
+        applyPackPress(row)
+        return
+    end
     -- Every row targets by its own binding. A "/targetlasttarget" shortcut for
     -- the previous target bounced straight back on Forever, so it is gone.
     local action = row.binding or ""
@@ -817,7 +1059,7 @@ end
 
 local function afterClick(row, button, down)
     if down then return end
-    row.held = nil
+    row.held, row.pressName, row.packPress = nil, nil, nil
     if button == "RightButton" then
         local plate = row.smartContact and row.smartContact.plate
         if plate then
@@ -839,9 +1081,9 @@ local function afterClick(row, button, down)
         local result = "identity unknown"
         if guid and row.clickGuid then result = guid == row.clickGuid and "same mob" or "switched mob" end
         local log = settings.ladderLog
-        log[#log + 1] = ("%s [%s] range=%s behind=%s before=[%s] atRelease=[%s %s] combat=%s %s%s"):format(
+        log[#log + 1] = ("%s [%s] range=%s behind=%s before=[%s] atRelease=[%s %s] combat=%s %s action=[%s]"):format(
             date("%H:%M:%S"), row.requestedLabel or "Previous target", tostring(row.clickRange),
-            tostring(row.clickBehind), tostring(row.clickBefore), tostring(after), actual, tostring(InCombatLockdown()), result, "")
+            tostring(row.clickBehind), tostring(row.clickBefore), tostring(after), actual, tostring(InCombatLockdown()), result, row.clickAction or "")
         while #log > 30 do table.remove(log, 1) end
     end
 end
@@ -1033,10 +1275,8 @@ function addon.SetShown(shown)
     if InCombatLockdown() then return "after combat" end
     syncTargets()
     panel:SetShown(shown)
-    if shown then
-        seedNameplates()
-        refresh()
-    end
+    if shown then seedNameplates() end
+    addon.ApplyExactStrip()
 end
 
 function addon.CurrentView()
@@ -1058,7 +1298,7 @@ function addon.SetView(view)
     settings.playersOnly = view == "players"
     settings.radarOnly = view == "radar"
     placePanel()
-    if panel:IsShown() then refresh() end
+    addon.ApplyExactStrip()
 end
 
 function addon.SetReach(yards)
@@ -1093,8 +1333,8 @@ end
 function addon.ApplyExactStrip()
     if not settings then return end
     if InCombatLockdown() then return "after combat" end
+    addon.RestoreReleasedPlates()
     local on = addon.ExactStripOn()
-    addon.SetTargetsClickable(not on)
     if on then
         for _, unit in ipairs(nearby) do addon.ArmPlate(unit) end
     else
@@ -1131,6 +1371,8 @@ SlashCmdList.GOBLINEYETARGETWATCH = function(message)
         elseif settings.radarOnly then
             print("Goblin Eye: this view is display-only. Type /gewatch targets to click enemies into your target.")
         end
+    elseif command == "sizeprobe" then
+        print("Goblin Eye: " .. addon.ProbeScreenSize())
     elseif command == "status" then
         local plateCount, hostiles = 0, 0
         for _, unit in ipairs(plateTokens) do
