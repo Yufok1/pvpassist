@@ -1,0 +1,6 @@
+## Interface: 16001
+## Title: PvP Assist
+## Notes: Starter addon for World of Warcraft: Forever.
+## Version: 0.1.0
+
+PVPassist.lua

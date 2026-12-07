@@ -1,0 +1,53 @@
+Project name
+Goblin Eye Enemy Radar
+
+Summary
+Track enemies in WoW Forever with a compact roster, spell-based range estimates and numbered nameplates that match each enemy to its row.
+
+Description
+Enable enemy nameplates and type /gewatch to toggle your radar. Each row shows an enemy’s health, estimated range and active cast. Hover a row to highlight the matching nameplate with gold brackets and a bouncing arrow. A gold stripe marks your current target. Right-click a nameplate contact’s row to pin it.
+
+Use /gewatch players for enemy players, /gewatch targets for all enemies or /gewatch radar for a display-only list. There are up to 36 rows. Between fights, the addon sorts contacts by estimated range and prepares click targets. During combat, rows close up when enemies leave. A prepared row that stays in place can still target its enemy. For a track-only row, click the enemy’s world nameplate. Experimental exact clicks let a row target that exact enemy, even among several with the same name, in or out of combat.
+
+Nearby enemy players and supported minimap markers can trigger a banner and sound. Player alerts stay quiet in battlegrounds and arenas unless you turn them on. Use /gewatch alarm off to mute all alerts or /gewatch rares off for just rares and treasures. /gewatch grudges shows players associated with your deaths.
+
+The radar uses contacts the game exposes and estimates range from your character’s learned spells. It can also list a hostile target, focus, boss or arena opponent. At login it requests offscreen nameplates on first setup and a 100-yard nameplate distance by default. /gewatch distance shows what the client accepted. Same-named NPCs can share a targeting action. Click their world nameplates to select a particular one.
+
+Every setting is also in Options → AddOns → Goblin Eye, or type /gewatch options.
+
+Designed for WoW Forever 1.60.1. No additional addons are required.
+
+File display name
+Goblin Eye Enemy Radar 0.34.5
+
+Changelog
+• Exact clicks, second trial: each row also becomes its nameplate's stacking bounds, which may let WoW pass a row click to that exact enemy. It gets one fresh trial and switches itself off after eight hovers that reach nothing. Results are logged for diagnosis.
+• Experimental exact clicks: each row carries that enemy's own nameplate click area, so a click targets that exact enemy, even one of several with the same name, in or out of combat. A gold outline on hover means the row reaches the enemy. If the client doesn't route the mouse to nameplates, exact clicks turn themselves off. Toggle them under Options → AddOns → Goblin Eye → Targeting.
+• Added an options page: Options → AddOns → Goblin Eye, or /gewatch options. It has every slash-command setting plus window scale, position lock, column direction, alert sound, alert repeat time, stealth warning and range, numbers above nameplates, hover effect and automatic enemy nameplates.
+• Player alerts are now off in battlegrounds and arenas by default. Turn them on in the options. Bounty, rare and treasure alerts are unaffected.
+• If enemy nameplates are switched off while the radar is shown, it turns them back on outside combat and says so once. Hide the radar with /gewatch to keep them off.
+• Restored armor colors in battlegrounds and arenas. WoW hides enemy classes there, so the radar reads each player's class from the scoreboard. Plate is red and cloth is green.
+• Recover active nameplate tokens after a reload. Added /gewatch status for tracking diagnostics.
+• Empty positions no longer react to mouseover. The selected target uses white lettering on an opaque dark row with a narrow gold stripe.
+• Closed gaps in the combat roster when enemies leave. Contacts fill consecutive rows, even when a surviving enemy previously occupied the last column.
+• Reduced repeated panel positioning, empty-row painting and unnecessary nameplate marker updates.
+• Corrected class-color cache collisions and death-history filtering for players who share a first name. Unclassified damage-meter entries are skipped.
+• Made the master alarm setting apply to treasure and rare markers. Ordinary points of interest no longer trigger rare alerts.
+• Updated the guide and simulated preview. Added the MIT license.
+
+Upload settings
+World of Warcraft / Addons
+Flavor and game version: Forever / 1.60.1
+Suggested categories: PvP, Combat
+File type: Beta
+License: MIT License
+Required dependencies: None
+Archive: GoblinEyeEnemyRadar.zip
+Project avatar: curseforge/GoblinEye.png
+Gallery caption: Simulated encounter rendered from sample roster data in Goblin Eye Enemy Radar 0.32.1.
+
+Author notes
+Mock tests cover combat gaps, frozen targeting bindings, minimap filtering, armor identity and death attribution. Before promoting the beta, check dense combat, track-only clicks, same-named NPCs, hidden-class colors, real minimap markers and damage-meter results in the Forever client.
+
+The project avatar was created with the built-in image generator. Prompt used:
+Square project icon for Goblin Eye Enemy Radar. A single luminous green slit-pupil eye inside a weathered brass monocle, with four small gold targeting brackets on charcoal. Bold silhouette, hand-painted fantasy craftsmanship, readable at thumbnail size. No text, watermark or existing game branding.

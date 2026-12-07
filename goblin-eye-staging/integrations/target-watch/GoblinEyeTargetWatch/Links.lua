@@ -1,0 +1,667 @@
+local _, addon = ...
+
+-- Enemy players by armor: squishy cloth green through leather and mail to
+-- plate red. NPCs use Blizzard's player-relative difficulty palette.
+-- Evenly spaced hues: 120 (green), 80, 40, 0 (red).
+local cloth = {r = 0.25, g = 1.00, b = 0.25}
+local leather = {r = 0.70, g = 1.00, b = 0.20}
+local mail = {r = 1.00, g = 0.65, b = 0.15}
+local plateArmor = {r = 1.00, g = 0.20, b = 0.20}
+local neutral = {r = 0.70, g = 0.74, b = 0.76}
+-- An enemy player whose class no source supplies.
+local hostile = {r = 1.00, g = 1.00, b = 1.00}
+local armor = {
+    MAGE = cloth, WARLOCK = cloth, PRIEST = cloth, ROGUE = leather, DRUID = leather,
+    HUNTER = mail, SHAMAN = mail, PALADIN = plateArmor, WARRIOR = plateArmor,
+}
+
+local function readableString(value)
+    return not issecretvalue(value) and type(value) == "string" and value ~= ""
+end
+
+local function classColor(token)
+    if not readableString(token) then return nil end
+    return armor[token]
+end
+
+-- WoW hides enemy players' classes from addons, in and out of fights. Its
+-- color curve turns the hidden class number into the armor color inside the
+-- game, so the row is colored without the addon reading the class.
+local armorById = {
+    [1] = plateArmor, [2] = plateArmor, [3] = mail, [4] = leather, [5] = cloth, [6] = plateArmor,
+    [7] = mail, [8] = cloth, [9] = cloth, [10] = leather, [11] = leather, [12] = leather, [13] = mail,
+}
+-- The first reason the curve could not color a row, written to the color log.
+local classCurve, curveProblem
+do
+    local function colorOf(c)
+        if CreateColor then return CreateColor(c.r, c.g, c.b, 1) end
+        return { r = c.r, g = c.g, b = c.b, a = 1 }
+    end
+    local ok, result = pcall(function()
+        local c = C_CurveUtil.CreateColorCurve()
+        c:SetType(Enum.LuaCurveType.Step)
+        for id = 1, #armorById do c:AddPoint(id, colorOf(armorById[id])) end
+        return c
+    end)
+    if ok and result then classCurve = result else curveProblem = "curve setup failed: " .. tostring(result) end
+end
+-- Set if a widget refuses a hidden color; rows then fall back to white.
+local hiddenColorsRefused = false
+
+local function curveColor(unit)
+    local _, _, classID = UnitClass(unit)
+    if not issecretvalue(classID) then
+        if type(classID) ~= "number" then
+            curveProblem = curveProblem or ("class number unavailable: " .. tostring(classID))
+            return nil
+        end
+        return armorById[classID]
+    end
+    if not classCurve or hiddenColorsRefused then return nil end
+    -- Two ways WoW offers to read a color from a curve.
+    local ok, r, g, b = pcall(function() return classCurve:EvaluateUnpacked(classID) end)
+    if not ok then
+        local unpackedError = r
+        local okColor, color = pcall(function() return classCurve:Evaluate(classID) end)
+        if okColor and color then
+            ok, r, g, b = pcall(function()
+                if color.GetRGB then return color:GetRGB() end
+                return color.r, color.g, color.b
+            end)
+        end
+        if not ok then
+            curveProblem = curveProblem or ("curve refused the hidden class: " .. tostring(unpackedError))
+            return nil
+        end
+    end
+    if not issecretvalue(r) and type(r) ~= "number" then
+        curveProblem = curveProblem or "curve returned no color"
+        return nil
+    end
+    return {r = r, g = g, b = b, hidden = issecretvalue(r) or issecretvalue(g) or issecretvalue(b)}
+end
+
+-- WoW hides a player's class from addons during fights. The addon reads only
+-- what WoW shows: a class read from a unit before the fight colors it during
+-- the fight.
+local knownClass, logged = {}, {}
+addon.colorLog = {}
+
+function addon.FullPlayerName(unit)
+    local first, last = UnitName(unit)
+    if readableString(first) and readableString(last) then
+        return first .. " " .. last
+    end
+    local ok, full = pcall(GetUnitName, unit, false)
+    if ok and readableString(full) and full:find(" ", 1, true) then return full end
+end
+
+local function unitKeys(unit)
+    local keys = {}
+    local ok, guid = pcall(UnitGUID, unit)
+    if ok and readableString(guid) then keys[#keys+1] = guid end
+    local full = addon.FullPlayerName(unit)
+    if full then keys[#keys+1] = full end
+    return keys, ok and readableString(guid) and guid or nil
+end
+
+local function state(value)
+    if issecretvalue(value) then return "secret" end
+    return tostring(value)
+end
+
+-- Battlegrounds and arenas: WoW hides every enemy player's class there, even
+-- out of combat, and refuses the color curve. The scoreboard still lists each
+-- player's class. It only colors rows the radar already shows; it never adds
+-- one. Rebuilt per instance, so nothing carries over into the open world.
+local scoreByKey, scoreByFirst = {}, {}
+local inPvpInstance = false
+
+-- GetBattlefieldScore returns name first; the class token is one of the rest.
+local function scoreRow(ok, name, ...)
+    if not ok then return end
+    for k = 1, select("#", ...) do
+        local value = select(k, ...)
+        if classColor(value) then return name, value end
+    end
+end
+
+local function learnScoreboard()
+    if not GetNumBattlefieldScores then return end
+    local okCount, count = pcall(GetNumBattlefieldScores)
+    if not okCount or issecretvalue(count) or type(count) ~= "number" or count < 1 then return end
+    local byKey, byFirst = {}, {}
+    for i = 1, count do
+        local name, guid, token
+        if C_PvP and C_PvP.GetScoreInfo then
+            local ok, info = pcall(C_PvP.GetScoreInfo, i)
+            if ok and not issecretvalue(info) and type(info) == "table" then
+                name, guid, token = info.name, info.guid, info.classToken
+            end
+        end
+        if not classColor(token) and GetBattlefieldScore then
+            name, token = scoreRow(pcall(GetBattlefieldScore, i))
+        end
+        if classColor(token) then
+            if readableString(guid) then byKey[guid] = token end
+            if readableString(name) then
+                local bare = name:match("^[^-]+") or name
+                byKey[name], byKey[bare] = token, token
+                -- A first name identifies a player only when nobody else in
+                -- the match with that first name has a different class.
+                local first = bare:match("^%S+")
+                if first then
+                    if byFirst[first] == nil then byFirst[first] = token
+                    elseif byFirst[first] ~= token then byFirst[first] = false end
+                end
+            end
+        end
+    end
+    if next(byKey) then scoreByKey, scoreByFirst = byKey, byFirst end
+end
+
+local function scoreboardClass(unit, keys)
+    if not next(scoreByKey) then return nil end
+    for _, key in ipairs(keys) do
+        if scoreByKey[key] then return scoreByKey[key] end
+    end
+    local first = UnitName(unit)
+    if readableString(first) then
+        first = first:match("^%S+")
+        if first and scoreByFirst[first] then return scoreByFirst[first] end
+    end
+end
+
+local function requestScores()
+    if inPvpInstance and RequestBattlefieldScoreData then pcall(RequestBattlefieldScoreData) end
+end
+
+local scoreEvents = CreateFrame("Frame")
+scoreEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
+pcall(scoreEvents.RegisterEvent, scoreEvents, "UPDATE_BATTLEFIELD_SCORE")
+scoreEvents:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_ENTERING_WORLD" then
+        local kind = IsInInstance and select(2, IsInInstance())
+        inPvpInstance = readableString(kind) and (kind == "pvp" or kind == "arena") or false
+        scoreByKey, scoreByFirst = {}, {}
+        requestScores()
+    elseif inPvpInstance then
+        learnScoreboard()
+    end
+end)
+-- Players join and leave mid-match: refresh the roster every 15 seconds.
+if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(15, requestScores) end
+
+-- The class WoW shows, else one read earlier from the same GUID or full
+-- name, else the scoreboard inside a battleground or arena.
+local function observedClass(unit, keys, classFile)
+    if classColor(classFile) then return classFile, "class", true end
+    for _, key in ipairs(keys) do
+        if knownClass[key] then return knownClass[key], "known identity" end
+    end
+    local token = scoreboardClass(unit, keys)
+    if token then return token, "scoreboard" end
+end
+
+local function resolvePlayerColor(unit, keys, classFile)
+    local token, source, readable = observedClass(unit, keys, classFile)
+    if token then
+        -- Only a class read from the unit itself is remembered.
+        if readable then
+            for _, key in ipairs(keys) do knownClass[key] = token end
+        end
+        return armor[token], source
+    end
+    local color = curveColor(unit)
+    if color then return color, color.hidden and "curve (hidden class)" or "class ID" end
+    return hostile, "white (class unknown)"
+end
+
+local function note(unit, keys, isPlayer, classFile, source)
+    local log = addon.colorLog
+    if curveProblem and not logged["(curve problem)"] then
+        logged["(curve problem)"] = true
+        log[#log+1] = date("%H:%M:%S") .. " " .. curveProblem
+    end
+    local key = keys[#keys] or unit
+    if logged[key] == source then return end
+    logged[key] = source
+    log[#log+1] = ("%s %s player=%s class=%s combat=%s color=%s"):format(
+        date("%H:%M:%S"), keys[#keys] or "(name hidden)", state(isPlayer), state(classFile),
+        tostring(InCombatLockdown()), source)
+    while #log > 60 do table.remove(log, 1) end
+end
+
+local function tint(unit, classFile, player)
+    if not unit then return neutral end
+    local isPlayer = UnitIsPlayer(unit)
+    if player or issecretvalue(isPlayer) then
+        local keys, guid = unitKeys(unit)
+        -- A readable player GUID (or a cached exact identity) can also
+        -- identify a player when the unit's player flag is unavailable.
+        local identified = player or (guid and guid:match("^Player%-"))
+        if not identified then
+            for _, key in ipairs(keys) do
+                if knownClass[key] then identified = true; break end
+            end
+        end
+        if identified then
+            local color, source = resolvePlayerColor(unit, keys, classFile)
+            note(unit, keys, isPlayer, classFile, source)
+            return color
+        end
+    end
+    local ok, difficulty = pcall(C_PlayerInfo.GetContentDifficultyCreatureForPlayer, unit)
+    if ok and not issecretvalue(difficulty) and difficulty ~= nil then
+        return DifficultyUtil.GetDifficultyColor(difficulty)
+    end
+    return neutral
+end
+
+-- Armor helpers for sorting, the summary line and alerts.
+local rankOf = { MAGE = 1, WARLOCK = 1, PRIEST = 1, ROGUE = 2, DRUID = 2, HUNTER = 3, SHAMAN = 3, PALADIN = 4, WARRIOR = 4 }
+local byRank = { cloth, leather, mail, plateArmor, hostile }
+
+function addon.ArmorColor(token) return classColor(token) end
+function addon.ArmorRank(token) return readableString(token) and rankOf[token] or nil end
+function addon.RankColor(rank) return byRank[rank] or hostile end
+
+-- An enemy player's armor color for alerts; may be a hidden (secret) color.
+function addon.PlayerColor(unit)
+    local _, classFile = UnitClass(unit)
+    local color = resolvePlayerColor(unit, unitKeys(unit), classFile)
+    return color
+end
+
+-- A player's class as WoW shows it now, as read before the fight, or from
+-- the scoreboard inside a battleground or arena.
+function addon.KnownClass(unit)
+    local keys = unitKeys(unit)
+    local _, classFile = UnitClass(unit)
+    if classColor(classFile) then
+        for _, key in ipairs(keys) do knownClass[key] = classFile end
+        return classFile
+    end
+    for _, key in ipairs(keys) do
+        if knownClass[key] then return knownClass[key] end
+    end
+    return scoreboardClass(unit, keys)
+end
+
+-- Visual helpers shared by the window, world markers and alerts. Everything is
+-- drawn from WoW's plain white texture, so no file can be missing.
+local WHITE = "Interface\\Buttons\\WHITE8X8"
+
+-- Two-color gradient where the client supports it, a flat color otherwise.
+local function gradient(tex, orientation, r1, g1, b1, a1, r2, g2, b2, a2)
+    tex:SetTexture(WHITE)
+    if CreateColor and tex.SetGradient and pcall(tex.SetGradient, tex, orientation,
+        CreateColor(r1, g1, b1, a1), CreateColor(r2, g2, b2, a2)) then
+        return
+    end
+    tex:SetColorTexture(r1, g1, b1, math.max(a1, a2))
+end
+addon.Gradient = gradient
+
+-- A looping alpha pulse on a frame or texture.
+local function pulse(region, from, to, seconds)
+    local group = region:CreateAnimationGroup()
+    group:SetLooping("BOUNCE")
+    local a = group:CreateAnimation("Alpha")
+    a:SetFromAlpha(from)
+    a:SetToAlpha(to)
+    a:SetDuration(seconds)
+    a:SetSmoothing("IN_OUT")
+    return group
+end
+addon.Pulse = pulse
+
+-- World plate numbers: each listed enemy's row number above its nameplate.
+local canvas = CreateFrame("Frame", nil, UIParent)
+canvas:SetAllPoints(UIParent)
+canvas:SetFrameStrata("HIGH")
+canvas:EnableMouse(false)
+local markers, markerPool = {}, {}
+
+local function newMarker()
+    local m = CreateFrame("Frame", nil, canvas)
+    m:SetSize(40, 22)
+    m:EnableMouse(false)
+    m.text = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    m.text:SetPoint("CENTER")
+    local font, size = m.text:GetFont()
+    if font then m.text:SetFont(font, size, "OUTLINE") end
+    m.text:SetShadowOffset(1, -1)
+    return m
+end
+
+-- Hover lock-on: while the mouse is over a row, that enemy's nameplate gets
+-- targeting brackets that snap in and pulse, a radar ping rippling outward
+-- and a bouncing arrow, so you can see which enemy the row is.
+local lockColor = { 1, 0.88, 0.25 }
+local lock = CreateFrame("Frame", nil, canvas)
+lock:EnableMouse(false)
+lock:Hide()
+
+local function glowBar(parent, alpha)
+    local t = parent:CreateTexture(nil, "OVERLAY")
+    t:SetColorTexture(lockColor[1], lockColor[2], lockColor[3], alpha or 1)
+    t:SetBlendMode("ADD")
+    return t
+end
+
+local function outline(parent, thickness, alpha)
+    local top, bottom, left, right = glowBar(parent, alpha), glowBar(parent, alpha), glowBar(parent, alpha), glowBar(parent, alpha)
+    top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT"); top:SetHeight(thickness)
+    bottom:SetPoint("BOTTOMLEFT"); bottom:SetPoint("BOTTOMRIGHT"); bottom:SetHeight(thickness)
+    left:SetPoint("TOPLEFT"); left:SetPoint("BOTTOMLEFT"); left:SetWidth(thickness)
+    right:SetPoint("TOPRIGHT"); right:SetPoint("BOTTOMRIGHT"); right:SetWidth(thickness)
+end
+
+-- Corner brackets over a faint fill.
+local brackets = CreateFrame("Frame", nil, lock)
+brackets:SetAllPoints()
+for _, corner in ipairs({ "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }) do
+    local across, down = glowBar(brackets), glowBar(brackets)
+    across:SetSize(16, 3)
+    across:SetPoint(corner)
+    down:SetSize(3, 16)
+    down:SetPoint(corner)
+end
+local fill = brackets:CreateTexture(nil, "BACKGROUND")
+fill:SetPoint("TOPLEFT", 3, -3)
+fill:SetPoint("BOTTOMRIGHT", -3, 3)
+fill:SetColorTexture(lockColor[1], lockColor[2], lockColor[3], 0.10)
+fill:SetBlendMode("ADD")
+local bracketPulse = pulse(brackets, 1, 0.45, 0.45)
+
+-- Snap-in: the brackets start wide and close in on the plate.
+local snap = lock:CreateAnimationGroup()
+local snapScale = snap:CreateAnimation("Scale")
+if snapScale.SetScaleFrom then
+    snapScale:SetScaleFrom(1.8, 1.8)
+    snapScale:SetScaleTo(1, 1)
+end
+snapScale:SetDuration(0.18)
+snapScale:SetSmoothing("OUT")
+local snapFade = snap:CreateAnimation("Alpha")
+snapFade:SetFromAlpha(0)
+snapFade:SetToAlpha(1)
+snapFade:SetDuration(0.12)
+
+-- Radar ping: a thin outline that grows and fades, again and again.
+local ping = CreateFrame("Frame", nil, lock)
+ping:SetAllPoints()
+outline(ping, 1, 0.9)
+local ripple = ping:CreateAnimationGroup()
+ripple:SetLooping("REPEAT")
+local grow = ripple:CreateAnimation("Scale")
+if grow.SetScaleFrom then
+    grow:SetScaleFrom(1, 1)
+    grow:SetScaleTo(2, 2)
+end
+grow:SetDuration(0.9)
+local vanish = ripple:CreateAnimation("Alpha")
+vanish:SetFromAlpha(0.9)
+vanish:SetToAlpha(0)
+vanish:SetDuration(0.9)
+
+-- Bouncing arrow above the plate.
+local arrow = lock:CreateTexture(nil, "OVERLAY")
+arrow:SetTexture("Interface\\Buttons\\UI-MicroStream-Yellow")
+arrow:SetSize(42, 42)
+arrow:SetPoint("BOTTOM", lock, "TOP", 0, 24)
+local bounce = arrow:CreateAnimationGroup()
+bounce:SetLooping("BOUNCE")
+local move = bounce:CreateAnimation("Translation")
+move:SetOffset(0, -12)
+move:SetDuration(0.32)
+move:SetSmoothing("IN_OUT")
+
+local lockToken
+local function stopLock()
+    snap:Stop(); bracketPulse:Stop(); ripple:Stop(); bounce:Stop()
+    pcall(lock.Hide, lock)
+end
+
+-- Show the lock-on on token's nameplate, or hide it (nil). Anchoring is
+-- guarded: a nameplate may refuse it. The "Hovering a row" option picks the
+-- full effect, brackets only, or nothing.
+function addon.HighlightPlate(token)
+    lockToken = token
+    stopLock()
+    local effect = addon.Get("hoverFx")
+    if not token or effect == "off" then return end
+    local plate = C_NamePlate.GetNamePlateForUnit(token)
+    if not plate or plate:IsForbidden() then return end
+    pcall(lock.ClearAllPoints, lock)
+    if pcall(lock.SetPoint, lock, "TOPLEFT", plate, "TOPLEFT", -8, 8)
+        and pcall(lock.SetPoint, lock, "BOTTOMRIGHT", plate, "BOTTOMRIGHT", 8, -8) then
+        local full = effect ~= "simple"
+        ping:SetShown(full)
+        arrow:SetShown(full)
+        pcall(lock.Show, lock)
+        snap:Play(); bracketPulse:Play()
+        if full then ripple:Play(); bounce:Play() end
+    end
+end
+
+local function releaseMarker(token)
+    local m = markers[token]
+    if not m then return end
+    markers[token] = nil
+    m.plate = nil
+    pcall(m.Hide, m)
+    pcall(m.ClearAllPoints, m)
+    markerPool[#markerPool + 1] = m
+end
+
+function addon.UnmarkPlate(token)
+    if token == lockToken then addon.HighlightPlate(nil) end
+    releaseMarker(token)
+end
+
+-- Probe: for the first few plates each session, log what WoW lets the addon
+-- read about a plate on screen: our marker's screen position (direction from
+-- your view), the plate's scale (distance) and alpha (line of sight).
+local platesProbed = 0
+local function readout(frame, method)
+    local ok, a, b = pcall(frame[method], frame)
+    if not ok then return "refused" end
+    local function one(v)
+        if issecretvalue(v) then return "hidden" end
+        if type(v) == "number" then return ("%.2f"):format(v) end
+        return tostring(v)
+    end
+    return b ~= nil and (one(a) .. "," .. one(b)) or one(a)
+end
+local function probePlate(token, plate, m)
+    if platesProbed >= 8 or m.probed or not addon.Probe then return end
+    m.probed = true
+    platesProbed = platesProbed + 1
+    addon.Probe(("plate %s: markerCenter=%s plateScale=%s plateEffScale=%s plateAlpha=%s plateEffAlpha=%s"):format(
+        token, readout(m, "GetCenter"), readout(plate, "GetScale"), readout(plate, "GetEffectiveScale"),
+        readout(plate, "GetAlpha"), readout(plate, "GetEffectiveAlpha")))
+end
+
+-- Anchoring is guarded: a nameplate may refuse it.
+function addon.MarkPlate(token, label, color, isTarget, hovered)
+    -- Numbers switched off: drop the marker but keep any hover lock-on.
+    if not addon.Get("plateNumbers") then
+        releaseMarker(token)
+        return
+    end
+    local plate = C_NamePlate.GetNamePlateForUnit(token)
+    if plate and plate:IsForbidden() then plate = nil end
+    if not plate then
+        addon.UnmarkPlate(token)
+        return
+    end
+    local m = markers[token]
+    if not m then
+        m = table.remove(markerPool) or newMarker()
+        markers[token] = m
+    end
+    if m.plate ~= plate then
+        m.plate, m.probed = plate, nil
+        pcall(m.Hide, m)
+        pcall(m.ClearAllPoints, m)
+        if pcall(m.SetPoint, m, "BOTTOM", plate, "TOP", 0, 2) then pcall(m.Show, m) end
+    else
+        -- Anchored since the last refresh, so WoW has placed it on screen.
+        probePlate(token, plate, m)
+    end
+    color = color or neutral
+    m.text:SetText(label or "")
+    local r, g, b = color.r, color.g, color.b
+    if isTarget then r, g, b = 1, 0.82, 0.22 end
+    if not pcall(m.text.SetTextColor, m.text, r, g, b) then m.text:SetTextColor(1, 1, 1) end
+    pcall(m.SetScale, m, hovered and 1.6 or (isTarget and 1.15 or 0.8))
+end
+
+-- Remove markers for every token not in keep (nil keeps none).
+function addon.UnmarkOthers(keep)
+    for token in pairs(markers) do
+        if not (keep and keep[token]) then addon.UnmarkPlate(token) end
+    end
+end
+
+-- Rows are dark glass: a vertical gradient, an armor-colored edge on the
+-- left, and an armor-colored glow across the row on hover. A hidden (secret)
+-- color goes straight to the widgets with no math on it.
+local function applyColor(row, r, g, b, emphasis, hidden)
+    if hidden then
+        local base = emphasis and 0.10 or 0.06
+        gradient(row.surface, "VERTICAL", base * 0.6, base * 0.75, base * 0.8, 0.94, base, base + 0.02, base + 0.03, 0.94)
+        row.health:SetStatusBarColor(r, g, b)
+        row.glow:SetColorTexture(r, g, b, 0.22)
+    else
+        local wash = emphasis and 0.10 or 0
+        gradient(row.surface, "VERTICAL",
+            0.035 + r*wash, 0.045 + g*wash, 0.05 + b*wash, 0.94,
+            0.075 + r*wash, 0.095 + g*wash, 0.105 + b*wash, 0.94)
+        row.health:SetStatusBarColor(r*0.85, g*0.85, b*0.85)
+        gradient(row.glow, "HORIZONTAL", r, g, b, 0.38, r, g, b, 0)
+    end
+    row.edge:SetColorTexture(r, g, b, 1)
+    if row.isCurrent then
+        row.surface:SetColorTexture(0.035, 0.045, 0.05, 1)
+        row.cast:SetStatusBarColor(0.45, 0.22, 0.055)
+        r, g, b = 1, 1, 1
+    else
+        row.cast:SetStatusBarColor(0.85, 0.45, 0.12)
+    end
+    row.key:SetTextColor(r, g, b)
+    row.name:SetTextColor(r, g, b)
+    row.identity:SetTextColor(r, g, b)
+end
+
+-- Hover: the glow pulses. Your target: a steady glow. Otherwise none.
+local function showGlow(row)
+    if row.isCurrent then
+        row.glowPulse:Stop()
+        row.glow:Hide()
+    elseif row.hovered then
+        row.glow:SetAlpha(1)
+        row.glow:Show()
+        row.glowPulse:Play()
+    elseif row.selected then
+        row.glowPulse:Stop()
+        row.glow:SetAlpha(0.55)
+        row.glow:Show()
+    else
+        row.glowPulse:Stop()
+        row.glow:Hide()
+    end
+end
+
+local function style(row)
+    local c = row.color
+    if not c then return end
+    local emphasis = row.selected or row.hovered
+    if c.hidden then
+        if not pcall(applyColor, row, c.r, c.g, c.b, emphasis, true) then
+            if not hiddenColorsRefused then
+                local log = addon.colorLog
+                log[#log+1] = date("%H:%M:%S") .. " WoW refused hidden colors; rows fall back to white"
+            end
+            hiddenColorsRefused = true
+            row.color = hostile
+            applyColor(row, hostile.r, hostile.g, hostile.b, emphasis, false)
+        end
+    else
+        applyColor(row, c.r, c.g, c.b, emphasis, false)
+    end
+    showGlow(row)
+end
+
+-- The row's number, its glowing edge and hover glow, and the hover lock-on.
+local hoveredRow
+function addon.CreateLink(row)
+    row.key = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.key:SetPoint("TOPLEFT", 7, -5)
+    row.key:SetWidth(23)
+    row.key:SetJustifyH("CENTER")
+    row.key:SetShadowColor(0, 0, 0, 1)
+    row.key:SetShadowOffset(1, -1)
+    row.edge = row:CreateTexture(nil, "ARTWORK")
+    row.edge:SetPoint("TOPLEFT")
+    row.edge:SetPoint("BOTTOMLEFT")
+    row.edge:SetWidth(3)
+    row.edge:SetColorTexture(0.3, 0.35, 0.36, 1)
+    row.glow = row:CreateTexture(nil, "BORDER")
+    row.glow:SetAllPoints()
+    row.glow:SetBlendMode("ADD")
+    row.glow:Hide()
+    row.glowPulse = pulse(row.glow, 1, 0.35, 0.55)
+    row.sheen = row:CreateTexture(nil, "BORDER")
+    row.sheen:SetPoint("TOPLEFT", 3, 0)
+    row.sheen:SetPoint("TOPRIGHT")
+    row.sheen:SetHeight(1)
+    row.sheen:SetColorTexture(1, 1, 1, 0.08)
+    row:SetScript("OnEnter", function(self)
+        if not self.shownUnit or not self:IsVisible() then return end
+        hoveredRow = self
+        self.hovered = true
+        style(self)
+        addon.HighlightPlate(self.plateToken)
+    end)
+    row:SetScript("OnLeave", function(self)
+        self.hovered = false
+        style(self)
+        if hoveredRow == self then
+            hoveredRow = nil
+            addon.HighlightPlate(nil)
+        end
+    end)
+end
+
+-- Forget a row's contact so its next paint starts fresh.
+function addon.ClearLink(row)
+    if hoveredRow == row then
+        hoveredRow = nil
+        addon.HighlightPlate(nil)
+    end
+    row.glowPulse:Stop()
+    row.glow:Hide()
+    row.hovered, row.shownUnit, row.plateToken, row.color = false, nil, nil, nil
+end
+
+-- Color a row for its contact and set its number.
+function addon.PaintLink(row, unit, plateToken, classFile, player, selected, tag, current)
+    local color = tint(unit, classFile, player)
+    selected = selected == true
+    local repaint = row.color ~= color or row.selected ~= selected or row.player ~= player
+        or row.plateToken ~= plateToken or row.isCurrent ~= current
+    if row.tag ~= tag then
+        row.tag = tag
+        row.key:SetText(tag)
+    end
+    -- The list re-sorts while you hover; the highlight follows the row's enemy.
+    if row.hovered and row.plateToken ~= plateToken then addon.HighlightPlate(plateToken) end
+    row.plateToken = plateToken
+    row.color, row.selected, row.player = color, selected, player
+    row.isCurrent = current
+    if repaint then style(row) end
+end
