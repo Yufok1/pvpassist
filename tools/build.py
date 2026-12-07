@@ -7,7 +7,7 @@ integration=stage/'integrations/target-watch'
 addon=integration/'GoblinEyeTargetWatch'
 toc=addon/'GoblinEyeTargetWatch.toc'
 lines=toc.read_text(encoding='utf-8').splitlines()
-assert '## Version: 0.35.2' in lines
+assert '## Version: 0.35.3' in lines
 source=[toc,*[addon/x for x in lines if x.endswith('.lua')],addon/'LICENSE',integration/'README.md']
 assert set(addon.iterdir())==set(source[:-1])
 with tempfile.TemporaryDirectory(prefix='gewatch-') as tmp:

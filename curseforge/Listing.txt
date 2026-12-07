@@ -7,7 +7,7 @@ Track enemies in WoW Forever with a compact roster, spell-based range estimates 
 Description
 Enable enemy nameplates and type /gewatch to toggle your radar. Each row shows an enemy’s health, estimated range and active cast. Hover a row to highlight the matching nameplate with gold brackets and a bouncing arrow. A gold stripe marks your current target. Right-click a nameplate contact’s row to pin it.
 
-Use /gewatch players for enemy players, /gewatch targets for all enemies or /gewatch radar for a display-only list. There are up to 36 rows. Between fights, the addon sorts contacts by estimated range and prepares click targets. During combat, rows close up when enemies leave. A prepared row that stays in place can still target its enemy. For a track-only row, click the enemy’s world nameplate. Experimental row targeting uses a larger invisible nameplate area outside combat. The visible bar keeps its size. A gold outline indicates that the pointer reaches the intended enemy. Combat targeting of same-named enemies still needs in-game verification.
+Use /gewatch players for enemy players, /gewatch targets for all enemies or /gewatch radar for a display-only list. There are up to 36 rows. Between fights, the addon sorts contacts by estimated range and prepares click targets. During combat, rows close up when enemies leave. A prepared row that stays in place can still target its enemy. For a track-only row, click the enemy’s world nameplate. Experimental exact clicks are off by default. Combat targeting of same-named enemies still needs in-game verification.
 
 Nearby enemy players and supported minimap markers can trigger a banner and sound. Player alerts stay quiet in battlegrounds and arenas unless you turn them on. Use /gewatch alarm off to mute all alerts or /gewatch rares off for just rares and treasures. /gewatch grudges shows players associated with your deaths.
 
@@ -18,9 +18,10 @@ Every setting is also in Options → AddOns → Goblin Eye, or type /gewatch opt
 Designed for WoW Forever 1.60.1. No additional addons are required.
 
 File display name
-Goblin Eye Enemy Radar 0.35.2
+Goblin Eye Enemy Radar 0.35.3
 
 Changelog
+• Exact clicks (experimental) are now off by default and no longer print a chat message. Turn them on in the options to test them.
 • Same-named NPCs appear in an expanded group with a shared heading and an individual numbered row for every visible member.
 • Click any pack member row to advance through individually reachable copies outside combat. Prepared pack rows use exact-name targeting during combat.
 • Row names display without a pack-count prefix.

@@ -110,6 +110,9 @@ local function shows(label)
     return false
 end
 event("ADDON_LOADED", "GoblinEyeTargetWatch")
+-- Exact clicks start off; the checks below exercise them explicitly.
+assert(not addon.Get("exactStrip") and not addon.ExactStripOn(), "Exact clicks must be off by default")
+GoblinEyeTargetWatchDB.exactStrip = true
 event("PLAYER_ENTERING_WORLD")
 local cmd = SlashCmdList.GOBLINEYETARGETWATCH
 cmd("spares 0")
@@ -490,7 +493,7 @@ Settings = {
     OpenToCategory = function(id) opened = id end,
 }
 CreateSettingsButtonInitializer = function(label, _, onClick) return {label = label, onClick = onClick} end
-db.rares = nil
+db.rares, db.exactStrip = nil, nil
 event("PLAYER_LOGIN")
 local function proxy(key) return assert(proxies["GOBLIN_EYE_" .. key:upper()], key) end
 for key, default in pairs(addon.defaults) do
@@ -542,6 +545,7 @@ do
     UnitIsPlayer = noop
     UnitName = function(unit) return unit == "player" and "Player" or units[unit] end
     UnitGUID = function(unit) return unit end
+    db.exactStrip = true -- off by default; these checks exercise it
     db.cyclePacks = false -- exercise the individual nameplate experiment first
     local plates, addTick = {}, false
     local delayed = {}
@@ -676,14 +680,14 @@ do
         end
     end
     combat = false
-    db.exactStrip = nil
+    db.exactStrip = true
     addon.ApplyExactStrip()
     assert(plates.nameplate1.hit.allPoints == row1.zone and row1.zoneToken == "nameplate1")
-    -- Reaching the right enemy lights the strip gold and is announced once.
+    -- Reaching the right enemy lights the strip gold without a chat message.
     units.mouseover, mouseover, over = "Snapjaw", "nameplate2", row2.zone
     addon.CheckZoneHover()
     assert(not row2.zoneGuard.shown and not row2.zoneGuard.mouseMotion)
-    assert(row2.zoneLook == "exact" and row2.hovered and said[2]:find("pointer reached", 1, true))
+    assert(row2.zoneLook == "exact" and row2.hovered and #said == 1)
     event("PLAYER_TARGET_CHANGED")
     local logged = table.concat(addon.probeLog, " | ")
     assert(logged:find("hover", 1, true) and logged:find("targeted that enemy", 1, true))
@@ -693,7 +697,7 @@ do
     assert(row2.zoneLook == "other", "A strip leading to another enemy must show red")
     over, units.mouseover, mouseover = nil, nil, nil
     addon.CheckZoneHover()
-    assert(row2.zoneLook == nil and not row2.hovered and #said == 2)
+    assert(row2.zoneLook == nil and not row2.hovered and #said == 1)
     print = realPrint
     UnitIsUnit = normalIsUnit
 

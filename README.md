@@ -1,6 +1,6 @@
 # Goblin Eye Enemy Radar
 
-![Version](https://img.shields.io/badge/version-0.35.2-3fb950)
+![Version](https://img.shields.io/badge/version-0.35.3-3fb950)
 ![WoW Forever](https://img.shields.io/badge/WoW%20Forever-1.60.1-c69b3a)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
@@ -23,7 +23,7 @@ Goblin Eye Enemy Radar is an enemy radar for **World of Warcraft: Forever**. It 
 
 ## Install
 
-1. Download `GoblinEyeEnemyRadar.zip` from the [latest release](../../releases/latest).
+1. Download `GoblinEyeEnemyRadar.zip` from the newest [release](../../releases).
 2. Extract it into `World of Warcraft/_forever_/Interface/AddOns`, which gives you an `AddOns/GoblinEyeTargetWatch` folder.
 3. Restart WoW and enable **Goblin Eye Enemy Radar** on the AddOns screen.
 4. Turn on **enemy nameplates**. The radar only sees enemies that have a nameplate.

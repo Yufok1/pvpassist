@@ -11,7 +11,7 @@ local boxes = setmetatable({}, { __mode = "k" })
 local sizeSamples = 0
 local trialWidth, trialHeight = 512, 256
 
-addon.ExactTrial = 4
+addon.ExactTrial = 5
 
 local function publicTrue(value) return not issecretvalue(value) and value == true end
 
@@ -359,7 +359,7 @@ end
 
 -- Hover feedback and a record of what WoW did, for the probe log.
 local hoverRow, hoverToken, hoverSince, hoverState, reported
-local hits, misses, logged, announced = 0, 0, 0, false
+local hits, misses, logged = 0, 0, 0
 
 local function focusNote(token)
     local focus
@@ -411,10 +411,6 @@ local function record(state, row)
         addon.Probe(("exact click hover %s (%s): %s, reached %s, inside its nameplate frame=%s, helper on row=%s, combat=%s"):format(
             tostring(row.tag), tostring(token), state, mouseoverToken(), overPlate(plate),
             tostring(h ~= nil and h.row == row), tostring(InCombatLockdown())))
-    end
-    if state == "exact" and not announced then
-        announced = true
-        print("Goblin Eye: the pointer reached this row's enemy.")
     end
     if hits == 0 and misses >= 8 and not InCombatLockdown() and addon.Get("exactStrip") then
         GoblinEyeTargetWatchDB.exactStrip = false
@@ -497,7 +493,7 @@ events:SetScript("OnEvent", function()
 end)
 
 function addon.ResetZoneStats()
-    hits, misses, logged, announced = 0, 0, 0, false
+    hits, misses, logged = 0, 0, 0
 end
 
 -- What this client offers, once per session, for the next round of ideas.

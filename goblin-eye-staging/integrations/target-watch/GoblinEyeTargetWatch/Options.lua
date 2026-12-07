@@ -6,7 +6,7 @@ addon.defaults = {
     reach = 100, spareSlots = 12, alarm = true, rares = true,
     alertSound = true, alarmGap = 120, vanish = true, vanishRange = 30, pvpAlerts = false,
     scale = 100, locked = false, grow = "auto", plateNumbers = true, hoverFx = "full", autoPlates = true,
-    exactStrip = true, cyclePacks = true,
+    exactStrip = false, cyclePacks = true,
     -- Options-page values kept elsewhere (settings.hidden, settings.playersOnly
     -- and settings.radarOnly); listed so the page's Defaults button restores them.
     shown = true, view = "targets",
@@ -151,7 +151,7 @@ local function build()
         "Click any member row to advance through matching targets with a unit reference outside combat. In combat a prepared pack button targets by exact name.",
         nil, function(value) store("cyclePacks", value); addon.RefreshNow() end)
     checkbox("exactStrip", "Exact clicks (experimental)",
-        "Experimental row targeting uses a larger invisible nameplate area outside combat. The visible bar keeps its size. A gold outline indicates that the pointer reaches the intended enemy. Combat targeting of same-named enemies still needs in-game verification. Disabled in instances.",
+        "Off by default and unreliable. Experimental row targeting uses a larger invisible nameplate area outside combat. The visible bar keeps its size. A gold outline indicates that the pointer reaches the intended enemy. Combat targeting of same-named enemies still needs in-game verification. Disabled in instances.",
         nil, function(value) store("exactStrip", value); addon.ApplyExactStrip() end)
 
     header("World markers")

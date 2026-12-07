@@ -1177,8 +1177,8 @@ events:SetScript("OnEvent", function(self, event, unit)
         settings = GoblinEyeTargetWatchDB
         settings.ladderLog = settings.ladderLog or {}
         settings.grudges = settings.grudges or {}
-        -- Each new exact-click experiment gets one fresh trial; it switches
-        -- itself off again after three hovers that reach nothing.
+        -- Exact clicks are experimental and off by default. A new trial
+        -- number puts everyone back on that default once.
         if settings.exactTrial ~= addon.ExactTrial then
             settings.exactTrial, settings.exactStrip = addon.ExactTrial, nil
         end

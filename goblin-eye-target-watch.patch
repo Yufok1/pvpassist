@@ -353,7 +353,7 @@ index 000000000000..c3c37d650566
 +end)
 diff --git a/integrations/target-watch/GoblinEyeTargetWatch/GoblinEyeTargetWatch.toc b/integrations/target-watch/GoblinEyeTargetWatch/GoblinEyeTargetWatch.toc
 new file mode 100644
-index 000000000000..d86b0bb1aa69
+index 000000000000..3dd274626b52
 --- /dev/null
 +++ b/integrations/target-watch/GoblinEyeTargetWatch/GoblinEyeTargetWatch.toc
 @@ -0,0 +1,16 @@
@@ -361,7 +361,7 @@ index 000000000000..d86b0bb1aa69
 +## AllowLoadGameType: forever
 +## Title: Goblin Eye Enemy Radar
 +## Notes: Nearby enemies, with estimated distance, class, health, and casts.
-+## Version: 0.35.2
++## Version: 0.35.3
 +## License: MIT
 +## SavedVariablesPerCharacter: GoblinEyeTargetWatchDB
 +
@@ -375,10 +375,10 @@ index 000000000000..d86b0bb1aa69
 +TargetWatch.lua
 diff --git a/integrations/target-watch/GoblinEyeTargetWatch/HitZones.lua b/integrations/target-watch/GoblinEyeTargetWatch/HitZones.lua
 new file mode 100644
-index 000000000000..5e2b4a1a785b
+index 000000000000..e77f5d11663a
 --- /dev/null
 +++ b/integrations/target-watch/GoblinEyeTargetWatch/HitZones.lua
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,524 @@
 +local _, addon = ...
 +
 +-- Experimental row targeting. WoW decides which nameplate receives a click.
@@ -392,7 +392,7 @@ index 000000000000..5e2b4a1a785b
 +local sizeSamples = 0
 +local trialWidth, trialHeight = 512, 256
 +
-+addon.ExactTrial = 4
++addon.ExactTrial = 5
 +
 +local function publicTrue(value) return not issecretvalue(value) and value == true end
 +
@@ -740,7 +740,7 @@ index 000000000000..5e2b4a1a785b
 +
 +-- Hover feedback and a record of what WoW did, for the probe log.
 +local hoverRow, hoverToken, hoverSince, hoverState, reported
-+local hits, misses, logged, announced = 0, 0, 0, false
++local hits, misses, logged = 0, 0, 0
 +
 +local function focusNote(token)
 +    local focus
@@ -792,10 +792,6 @@ index 000000000000..5e2b4a1a785b
 +        addon.Probe(("exact click hover %s (%s): %s, reached %s, inside its nameplate frame=%s, helper on row=%s, combat=%s"):format(
 +            tostring(row.tag), tostring(token), state, mouseoverToken(), overPlate(plate),
 +            tostring(h ~= nil and h.row == row), tostring(InCombatLockdown())))
-+    end
-+    if state == "exact" and not announced then
-+        announced = true
-+        print("Goblin Eye: the pointer reached this row's enemy.")
 +    end
 +    if hits == 0 and misses >= 8 and not InCombatLockdown() and addon.Get("exactStrip") then
 +        GoblinEyeTargetWatchDB.exactStrip = false
@@ -878,7 +874,7 @@ index 000000000000..5e2b4a1a785b
 +end)
 +
 +function addon.ResetZoneStats()
-+    hits, misses, logged, announced = 0, 0, 0, false
++    hits, misses, logged = 0, 0, 0
 +end
 +
 +-- What this client offers, once per session, for the next round of ideas.
@@ -1611,7 +1607,7 @@ index 000000000000..3acaa40f17ab
 +end
 diff --git a/integrations/target-watch/GoblinEyeTargetWatch/Options.lua b/integrations/target-watch/GoblinEyeTargetWatch/Options.lua
 new file mode 100644
-index 000000000000..7da53a6d3da9
+index 000000000000..aa1cc4e2b25b
 --- /dev/null
 +++ b/integrations/target-watch/GoblinEyeTargetWatch/Options.lua
 @@ -0,0 +1,198 @@
@@ -1623,7 +1619,7 @@ index 000000000000..7da53a6d3da9
 +    reach = 100, spareSlots = 12, alarm = true, rares = true,
 +    alertSound = true, alarmGap = 120, vanish = true, vanishRange = 30, pvpAlerts = false,
 +    scale = 100, locked = false, grow = "auto", plateNumbers = true, hoverFx = "full", autoPlates = true,
-+    exactStrip = true, cyclePacks = true,
++    exactStrip = false, cyclePacks = true,
 +    -- Options-page values kept elsewhere (settings.hidden, settings.playersOnly
 +    -- and settings.radarOnly); listed so the page's Defaults button restores them.
 +    shown = true, view = "targets",
@@ -1768,7 +1764,7 @@ index 000000000000..7da53a6d3da9
 +        "Click any member row to advance through matching targets with a unit reference outside combat. In combat a prepared pack button targets by exact name.",
 +        nil, function(value) store("cyclePacks", value); addon.RefreshNow() end)
 +    checkbox("exactStrip", "Exact clicks (experimental)",
-+        "Experimental row targeting uses a larger invisible nameplate area outside combat. The visible bar keeps its size. A gold outline indicates that the pointer reaches the intended enemy. Combat targeting of same-named enemies still needs in-game verification. Disabled in instances.",
++        "Off by default and unreliable. Experimental row targeting uses a larger invisible nameplate area outside combat. The visible bar keeps its size. A gold outline indicates that the pointer reaches the intended enemy. Combat targeting of same-named enemies still needs in-game verification. Disabled in instances.",
 +        nil, function(value) store("exactStrip", value); addon.ApplyExactStrip() end)
 +
 +    header("World markers")
@@ -2114,7 +2110,7 @@ index 000000000000..f890584de4b3
 +end
 diff --git a/integrations/target-watch/GoblinEyeTargetWatch/TargetWatch.lua b/integrations/target-watch/GoblinEyeTargetWatch/TargetWatch.lua
 new file mode 100644
-index 000000000000..bf96d87d7d69
+index 000000000000..ab7b9ebbe9a1
 --- /dev/null
 +++ b/integrations/target-watch/GoblinEyeTargetWatch/TargetWatch.lua
 @@ -0,0 +1,1417 @@
@@ -3297,8 +3293,8 @@ index 000000000000..bf96d87d7d69
 +        settings = GoblinEyeTargetWatchDB
 +        settings.ladderLog = settings.ladderLog or {}
 +        settings.grudges = settings.grudges or {}
-+        -- Each new exact-click experiment gets one fresh trial; it switches
-+        -- itself off again after three hovers that reach nothing.
++        -- Exact clicks are experimental and off by default. A new trial
++        -- number puts everyone back on that default once.
 +        if settings.exactTrial ~= addon.ExactTrial then
 +            settings.exactTrial, settings.exactStrip = addon.ExactTrial, nil
 +        end
@@ -3537,7 +3533,7 @@ index 000000000000..bf96d87d7d69
 +end
 diff --git a/integrations/target-watch/README.md b/integrations/target-watch/README.md
 new file mode 100644
-index 000000000000..215e74eaceb6
+index 000000000000..d1fc3ed87d48
 --- /dev/null
 +++ b/integrations/target-watch/README.md
 @@ -0,0 +1,55 @@
@@ -3567,7 +3563,7 @@ index 000000000000..215e74eaceb6
 +
 +With pack cycling and experimental clicks off, **Shared name · any copy** targets a matching enemy chosen by WoW. With the experiment on, shared names alone do not bind a row. **Previous target** recalls your last target.
 +
-+**Exact clicks (experimental).** Outside instances, the addon requests a 512 × 256 area for eligible enemy plates outside combat, keeps the visible bar at its original size and anchors its click area to the row. A gold outline means the pointer reached the intended enemy, red means it reached another unit and grey means it reached none. The probe log records the immediate and delayed dimensions. To test screen-sized coverage, run `/gewatch sizeprobe` outside combat in the open world. It asks the client for a larger size, restores the global setting immediately, and uses the accepted dimensions on eligible plates for this session. The probe log records the actual plate and visible bar after 0.25 seconds. The client determines which clicks reach the enemy.
++**Exact clicks (experimental).** Off by default and unreliable: a click can reach a different enemy, and while the option is on, enemies without a row lose their own nameplate click area. Outside instances, the addon requests a 512 × 256 area for eligible enemy plates outside combat, keeps the visible bar at its original size and anchors its click area to the row. A gold outline means the pointer reached the intended enemy, red means it reached another unit and grey means it reached none. The probe log records the immediate and delayed dimensions. To test screen-sized coverage, run `/gewatch sizeprobe` outside combat in the open world. It asks the client for a larger size, restores the global setting immediately, and uses the accepted dimensions on eligible plates for this session. The probe log records the actual plate and visible bar after 0.25 seconds. The client determines which clicks reach the enemy.
 +
 +The list closes gaps as enemies leave, including during combat. WoW locks targeting buttons during a fight. A prepared button stays clickable when its position is still in the compact list. If its enemy has to move into an earlier position, the row tracks that enemy and you can target it from its world nameplate. Normal row targeting returns after combat.
 +
