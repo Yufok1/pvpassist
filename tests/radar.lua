@@ -410,9 +410,11 @@ db.plateNumbers = false
 addon.MarkPlate("nameplate39", "#39")
 assert(not numberShown("#39"), "Numbers above nameplates switched off")
 db.plateNumbers = nil
+-- The hover arrow is created before any row; rows reuse its texture for
+-- their range-trend arrows.
 local arrow
 for _, frame in ipairs(frames) do
-    if frame.texture == "Interface\\Buttons\\UI-MicroStream-Yellow" then arrow = frame end
+    if frame.texture == "Interface\\Buttons\\UI-MicroStream-Yellow" and not arrow then arrow = frame end
 end
 local lock = arrow.parent
 addon.HighlightPlate("nameplate39")
@@ -840,4 +842,379 @@ do
     db.exactStrip = nil
     C_NamePlate.GetNamePlateForUnit = noop
 end
-print("Passed combat gap and binding, marker filtering and muting, death attribution, armor identity, battleground scoreboard, enemy-nameplate, alert option, world marker, window layout, options page and exact-click checks.")
+
+-- Shared helpers for the power, trend, speech and cast checks below.
+function methods:SetMinMaxValues(low, high) self.minMax = {low, high} end
+function methods:SetValue(value) self.value = value end
+function methods:SetStatusBarColor(r, g, b) self.barColor = {r, g, b} end
+local function clearPlates()
+    for i = 1, 40 do
+        units["nameplate" .. i] = nil
+        event("NAME_PLATE_UNIT_REMOVED", "nameplate" .. i)
+    end
+end
+local function rowOf(token)
+    for _, frame in ipairs(frames) do
+        if frame.power and frame.plateToken == token and frame.shown then return frame end
+    end
+end
+local function sameColor(a, b) return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] end
+UnitName = function(unit) return unit == "player" and "Player" or units[unit] end
+GetUnitName = function(unit) return units[unit] end
+UnitIsPlayer = noop
+clock = clock + 100
+
+-- Enemy power: the unit's current type, hidden amounts passed straight to
+-- the bar, form changes repainted, and no stale strip on a reused row.
+do
+    clearPlates()
+    local powers = {}
+    UnitPowerType = function(unit)
+        local p = powers[unit]
+        if p then return p.kind, "TOKEN" end
+    end
+    UnitPowerMax = function(unit, kind)
+        local p = powers[unit]
+        if p and (kind == nil or kind == p.kind) then return p.max end
+        return 0
+    end
+    UnitPower = function(unit, kind)
+        local p = powers[unit]
+        if p and (kind == nil or kind == p.kind) then return p.now end
+        return 0
+    end
+    units.nameplate1 = "Shifter"
+    powers.nameplate1 = {kind = 0, now = 40, max = 100}
+    event("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    local shifter = assert(rowOf("nameplate1"))
+    local mana = shifter.power.barColor
+    assert(shifter.power.shown and shifter.power.value == 40 and shifter.power.minMax[2] == 100, "Mana strip")
+    assert(shifter.power.point[4] == 35 and shifter.power.point[5] == -20, "Strip sits under health")
+    powers.nameplate1 = {kind = 1, now = 10, max = 100}
+    addon.RefreshNow()
+    local rage = shifter.power.barColor
+    assert(shifter.power.value == 10 and not sameColor(rage, mana), "Bear form kept the mana color")
+    powers.nameplate1 = {kind = 3, now = 80, max = 100}
+    addon.RefreshNow()
+    assert(shifter.power.value == 80 and not sameColor(shifter.power.barColor, rage), "Cat form kept the rage color")
+    powers.nameplate1 = {kind = 0, now = 35, max = 100}
+    addon.RefreshNow()
+    assert(sameColor(shifter.power.barColor, mana) and shifter.power.value == 35, "Caster form")
+    powers.nameplate1 = {kind = 0, now = secret, max = secret}
+    addon.RefreshNow()
+    assert(shifter.power.shown and shifter.power.value == secret and shifter.power.minMax[2] == secret,
+        "Hidden amounts must reach the bar unread")
+    powers.nameplate1 = {kind = secret, now = 5, max = 10}
+    addon.RefreshNow()
+    assert(shifter.power.shown and shifter.power.value == 5 and shifter.powerType == "hidden", "Hidden power type")
+    local normalType = UnitPowerType
+    UnitPowerType = function() error("restricted") end
+    addon.RefreshNow()
+    assert(not shifter.power.shown and shifter.power.value == 0, "A refused read left a stale strip")
+    UnitPowerType = normalType
+    -- A contact without power takes over the row of one with mana.
+    powers.nameplate1 = {kind = 0, now = 70, max = 100}
+    units.nameplate2 = "Boulder"
+    event("NAME_PLATE_UNIT_ADDED", "nameplate2")
+    assert(rowOf("nameplate1") == shifter and shifter.power.value == 70)
+    units.nameplate1 = nil
+    event("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+    assert(rowOf("nameplate2") == shifter, "Expected the first row to be reused")
+    assert(not shifter.power.shown and shifter.power.value == 0 and shifter.powerType == nil,
+        "The reused row kept the previous enemy's strip")
+    -- Grouped rows get their own strips in the member layout.
+    units.nameplate3, units.nameplate4 = "Pack", "Pack"
+    powers.nameplate3 = {kind = 3, now = 50, max = 100}
+    powers.nameplate4 = {kind = 3, now = 60, max = 100}
+    event("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    event("NAME_PLATE_UNIT_ADDED", "nameplate4")
+    local m1, m2 = assert(rowOf("nameplate3")), assert(rowOf("nameplate4"))
+    assert(m1.card and m1.card == m2.card, "Expected a grouped card")
+    assert(m1.power.shown and m2.power.shown and m1.power.value == 50 and m2.power.value == 60)
+    assert(m1.power.point[4] == 44 and m2.power.point[4] == 44 and m1.power.point[5] == m1.health.point[5] - 3)
+    clearPlates()
+    UnitPowerType, UnitPowerMax, UnitPower = noop, noop, noop
+end
+
+-- Range trend: confirmed band changes only, fading, and per-contact history.
+local normalRange = addon.UnitRangeLabel
+do
+    clearPlates()
+    local bands = {}
+    addon.UnitRangeLabel = function(unit)
+        local b = bands[unit]
+        if not b then return "Range unknown" end
+        return "band", b[1], b[2]
+    end
+    local function read(lower, upper)
+        bands.nameplate5 = (lower or upper) and {lower, upper} or nil
+        clock = clock + 0.3
+        addon.RefreshNow()
+        return assert(rowOf("nameplate5"))
+    end
+    units.nameplate5 = "Runner"
+    bands.nameplate5 = {24, 30}
+    event("NAME_PLATE_UNIT_ADDED", "nameplate5")
+    read(24, 30)
+    local r = read(24, 30)
+    assert(not r.trend.shown, "First band is history, not movement")
+    r = read(nil, 24)
+    assert(not r.trend.shown, "Arrow before the change was confirmed")
+    r = read(nil, 24)
+    assert(r.trend.shown and r.trendDirection == "closing" and r.trend.alpha == 1, "Closing gap")
+    local since = clock
+    clock = since + 2
+    addon.RefreshNow()
+    assert(r.trend.shown and r.trend.alpha == 1)
+    clock = since + 3
+    addon.RefreshNow()
+    assert(r.trend.shown and math.abs(r.trend.alpha - 0.5) < 0.01, "Arrow should be fading")
+    clock = since + 3.6
+    addon.RefreshNow()
+    assert(not r.trend.shown, "Arrow should be gone after its interval")
+    -- Flicker between neighbouring bands is never confirmed.
+    for _ = 1, 4 do
+        read(24, 30)
+        r = read(nil, 24)
+    end
+    assert(not r.trend.shown, "A flickering edge produced an arrow")
+    -- Still stable at ≤ 24. An unreadable reading breaks the confirmation.
+    read(24, 30)
+    read(36, nil)
+    read(nil, nil)
+    r = read(36, nil)
+    assert(not r.trend.shown, "Confirmation survived an unreadable reading")
+    r = read(36, nil)
+    assert(r.trend.shown and r.trendDirection == "opening", "Opening gap")
+    -- Readings closer together than 0.2 s count once.
+    clock = clock + 5
+    bands.nameplate5 = {nil, 30}
+    addon.RefreshNow()
+    addon.RefreshNow()
+    assert(not rowOf("nameplate5").trend.shown, "Two refreshes at once confirmed a change")
+    r = read(nil, 30)
+    assert(r.trend.shown and r.trendDirection == "closing")
+    -- A narrower band inside the old one is a better reading, not movement.
+    clock = clock + 5
+    read(24, 30)
+    r = read(24, 30)
+    assert(not r.trend.shown, "Refinement shown as movement")
+    -- History goes with the contact: a new contact on that row starts fresh.
+    read(nil, 24)
+    r = read(nil, 24)
+    assert(r.trend.shown)
+    units.nameplate5 = nil
+    event("NAME_PLATE_UNIT_REMOVED", "nameplate5")
+    units.nameplate6 = "Stranger"
+    bands.nameplate6 = {36, nil}
+    event("NAME_PLATE_UNIT_ADDED", "nameplate6")
+    assert(rowOf("nameplate6") == r and not r.trend.shown, "A new contact inherited an arrow")
+    units.nameplate5 = "Runner"
+    bands.nameplate5 = {36, nil}
+    event("NAME_PLATE_UNIT_ADDED", "nameplate5")
+    read(36, nil)
+    r = read(36, nil)
+    assert(not r.trend.shown, "A returning contact kept its old band")
+    clearPlates()
+end
+
+-- Spoken callouts: opt-in, short, muted with the alerts, and prioritized.
+local spoken, stops, voiceUsed = {}, 0, nil
+C_VoiceChat = {
+    SpeakText = function(voice, text) voiceUsed = voice; spoken[#spoken + 1] = text end,
+    StopSpeakingText = function() stops = stops + 1 end,
+    GetTtsVoices = function() return {{voiceID = 7, name = "Default"}} end,
+}
+local function lastSaid() return spoken[#spoken] end
+local function finished() event("VOICE_CHAT_TTS_PLAYBACK_FINISHED") end
+do
+    clock = clock + 100
+    addon.AlarmArrivals(db, {{name = "Quiet Foe"}})
+    assert(#spoken == 0, "Speech must be opt-in")
+    cmd("speech on")
+    assert(db.speech == true and addon.Get("speech"))
+    addon.AlarmArrivals(db, {{name = "Rook Hollow", onYou = true}})
+    assert(lastSaid() == "Enemy Rook Hollow, targeting you" and voiceUsed == 7)
+    finished()
+    addon.AlarmArrivals(db, {{name = "Ash Reed"}, {name = "Bo Vale"}})
+    assert(lastSaid() == "Enemy Ash Reed, plus 1")
+    finished()
+    local count = #spoken
+    cmd("alarm off")
+    addon.AlarmArrivals(db, {{name = "Muted Foe"}})
+    addon.AlarmVanished(db, "Muted Foe", 10)
+    assert(not addon.AlarmCastOnYou(db, "Frostbolt") and #spoken == count, "Alarm off must silence speech")
+    cmd("alarm on")
+    IsInInstance = function() return true, "pvp" end
+    addon.AlarmArrivals(db, {{name = "BG Foe"}})
+    addon.AlarmVanished(db, "BG Foe", 10)
+    assert(#spoken == count, "Battleground player alerts are off by default")
+    IsInInstance = function() return false, "none" end
+    addon.AlarmVanished(db, "Rook Hollow", 15)
+    assert(lastSaid() == "Lost contact, close")
+    finished()
+    db.vanish = false
+    addon.AlarmVanished(db, "Rook Hollow", 15)
+    assert(#spoken == count + 1, "Stealth warning switched off")
+    db.vanish = nil
+    -- A cast warning cuts in on an arrival; nothing lower cuts in on it.
+    addon.AlarmArrivals(db, {{name = "First Wave"}})
+    local before = stops
+    assert(addon.AlarmCastOnYou(db, "Frostbolt"))
+    assert(stops == before + 1 and lastSaid() == "Frostbolt on you")
+    local bannerBefore = heard
+    addon.AlarmArrivals(db, {{name = "Second Wave"}})
+    addon.AlarmVanished(db, "Second Wave", 10)
+    assert(lastSaid() == "Frostbolt on you" and heard > bannerBefore, "Arrival cut into a cast warning")
+    assert(addon.AlarmCastOnYou(db, secret) and lastSaid() == "Cast on you", "A newer cast replaces the old one")
+    clock = clock + 10 -- the estimate expires even without a finished report
+    addon.AlarmArrivals(db, {{name = "Third Wave"}})
+    assert(lastSaid() == "Enemy Third Wave")
+    finished()
+    checkMarker("spoken bounty", 1, nil, 1)
+    assert(lastSaid() == "Bounty nearby")
+    finished()
+    count = #spoken
+    db.rares = false
+    checkMarker("quiet spoken rare", 0, "VignetteKill", 0)
+    assert(#spoken == count, "Rare alerts off must silence the rare callout")
+    db.rares = nil
+    C_TTSSettings = {
+        GetVoiceOptionID = function(kind) return kind == 0 and 3 or nil end,
+        GetSpeechRate = function() return 2 end, GetSpeechVolume = function() return 80 end,
+    }
+    Enum.TtsVoiceType = {Standard = 0}
+    addon.AlarmVanished(db, "Voice Check", 10)
+    assert(voiceUsed == 3, "WoW's chosen voice should be used")
+    finished()
+end
+
+-- Casts aimed at you: a readable true from PlayerIsSpellTarget only, spoken
+-- once per cast, and separate from the enemy's selected target.
+do
+    clearPlates()
+    local casting, channeling, onMe = {}, {}, {}
+    UnitCastingDuration = function(unit) return casting[unit] and {} or nil end
+    UnitCastingInfo = function(unit)
+        local c = casting[unit]
+        if c then return c.name, c.name, 0, c.start, c.start, false, c.id end
+    end
+    UnitChannelDuration = function(unit) return channeling[unit] and {} or nil end
+    UnitChannelInfo = function(unit)
+        local c = channeling[unit]
+        if c then return c.name, c.name, 0, c.start, c.start, false, false, 1 end
+    end
+    PlayerIsSpellTarget = function(unit) return onMe[unit] end
+    local selectsMe = false
+    local normalSame = UnitIsUnit
+    UnitIsUnit = function(a, b)
+        if b == "player" and a:match("target$") then return selectsMe end
+        return normalSame(a, b)
+    end
+    units.nameplate1 = "Duelist"
+    event("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    local function cast(id, start, atMe, name)
+        casting.nameplate1 = {id = id, start = start, name = name or "Shadow Bolt"}
+        onMe.nameplate1 = atMe
+        clock = clock + 0.5
+        addon.RefreshNow()
+        return assert(rowOf("nameplate1"))
+    end
+    local function targetingYou(row) return (row.contacts.txt or ""):find("Targeting you", 1, true) ~= nil end
+    local count = #spoken
+    local row = cast("c1", 1000, true)
+    assert(row.castYou.shown and row.castYou.txt == "→ YOU" and row.cast.shown, "Cast on you")
+    assert(#spoken == count + 1 and lastSaid() == "Shadow Bolt on you")
+    addon.RefreshNow()
+    clock = clock + 0.3
+    addon.RefreshNow()
+    assert(#spoken == count + 1, "The same cast was announced twice")
+    row = cast("c2", 2500, true)
+    assert(row.castYou.shown and #spoken == count + 2, "A consecutive cast must be announced again")
+    -- The start time hidden: a readable cast ID alone separates casts.
+    row = cast("id-only 1", secret, true)
+    assert(row.castYou.shown and #spoken == count + 3)
+    cast("id-only 2", secret, true)
+    assert(#spoken == count + 4, "A readable cast ID must separate consecutive casts")
+    count = count + 2
+    -- The enemy selecting you is a different cue.
+    selectsMe = true
+    row = cast("c3", 4000, false)
+    assert(not row.castYou.shown and targetingYou(row) and #spoken == count + 2, "Selection treated as a cast on you")
+    -- Duel check in miniature: the enemy keeps your pet selected and
+    -- alternates casts at the pet and at you.
+    selectsMe = false
+    for i, atMe in ipairs({false, true, false, true}) do
+        row = cast("pet-owner " .. i, 5000 + i * 1500, atMe)
+        assert(row.castYou.shown == atMe and not targetingYou(row), "Pet and owner casts mixed up")
+    end
+    assert(#spoken == count + 4)
+    -- Hidden, refused and unavailable answers show nothing and stay quiet.
+    row = cast("hidden", 12000, secret)
+    assert(not row.castYou.shown and #spoken == count + 4)
+    PlayerIsSpellTarget = function() error("restricted") end
+    row = cast("refused", 13500, true)
+    assert(not row.castYou.shown and #spoken == count + 4)
+    PlayerIsSpellTarget = nil
+    row = cast("unavailable", 15000, true)
+    assert(not row.castYou.shown and #spoken == count + 4)
+    local probes = table.concat(addon.probeLog, " | ")
+    for _, outcome in ipairs({"true", "false", "hidden", "refused", "unavailable"}) do
+        assert(probes:find("cast target check: " .. outcome, 1, true), "Missing probe for " .. outcome)
+    end
+    PlayerIsSpellTarget = function(unit) return onMe[unit] end
+    -- Channels: one announcement for the whole channel.
+    casting.nameplate1 = nil
+    channeling.nameplate1 = {start = 20000, name = "Drain Life"}
+    onMe.nameplate1 = true
+    addon.RefreshNow()
+    clock = clock + 0.5
+    addon.RefreshNow()
+    row = assert(rowOf("nameplate1"))
+    assert(row.castYou.shown and lastSaid() == "Drain Life on you" and #spoken == count + 5)
+    channeling.nameplate1 = nil
+    -- No readable cast ID or start time: cast-start events tell casts apart.
+    event("UNIT_SPELLCAST_START", "nameplate1")
+    row = cast(secret, secret, true, secret)
+    assert(row.castYou.shown and lastSaid() == "Cast on you" and #spoken == count + 6)
+    addon.RefreshNow()
+    assert(#spoken == count + 6)
+    event("UNIT_SPELLCAST_START", "nameplate1")
+    cast(secret, secret, true, secret)
+    assert(#spoken == count + 7, "Event-counted cast not announced")
+    -- Without events either, a cast that reappears counts as a new one.
+    units.nameplate2 = "Silent Caster"
+    event("NAME_PLATE_UNIT_ADDED", "nameplate2")
+    casting.nameplate1 = nil
+    casting.nameplate2 = {id = secret, start = secret, name = "Frostbolt"}
+    onMe.nameplate2 = true
+    clock = clock + 0.5
+    addon.RefreshNow()
+    assert(assert(rowOf("nameplate2")).castYou.shown and #spoken == count + 8)
+    addon.RefreshNow()
+    assert(#spoken == count + 8)
+    casting.nameplate2 = nil
+    addon.RefreshNow()
+    assert(not rowOf("nameplate2").castYou.shown)
+    casting.nameplate2 = {id = secret, start = secret, name = "Frostbolt"}
+    addon.RefreshNow()
+    assert(#spoken == count + 9, "A reappearing cast was not announced")
+    -- Alerts off: the bar still says so, but nothing is spoken.
+    cmd("alarm off")
+    row = cast("muted", 30000, true)
+    assert(row.castYou.shown and #spoken == count + 9)
+    cmd("alarm on")
+    -- A reused row does not keep "→ YOU".
+    casting.nameplate1, casting.nameplate2 = nil, nil
+    units.nameplate1 = nil
+    event("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+    local reused = assert(rowOf("nameplate2"))
+    assert(not reused.castYou.shown and not reused.cast.shown)
+    cmd("speech off")
+    UnitIsUnit = normalSame
+    PlayerIsSpellTarget = nil
+    UnitCastingDuration, UnitCastingInfo, UnitChannelDuration, UnitChannelInfo = noop, noop, noop, noop
+    clearPlates()
+end
+addon.UnitRangeLabel = normalRange
+print("Passed combat gap and binding, marker filtering and muting, death attribution, armor identity, battleground scoreboard, enemy-nameplate, alert option, world marker, window layout, options page, exact-click, power strip, range trend, spoken callout and cast-on-you checks.")

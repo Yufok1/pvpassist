@@ -1,6 +1,6 @@
 # Goblin Eye Enemy Radar
 
-Enemy Radar lists the enemies WoW Forever exposes through nameplates, in estimated range order outside combat, with click-to-target rows. Each row shows the enemy's name, estimated distance, a health bar, level and class or creature type, and an active cast or channel. The window is one page of up to 36 rows, three columns of twelve; by default extra columns grow toward the screen center. Each row draws its own bar, so a row that is not in use leaves no visible box. The header counts every detected enemy.
+Enemy Radar lists the enemies WoW Forever exposes through nameplates, in estimated range order outside combat, with click-to-target rows. Each row shows the enemy's name, estimated distance, a health bar with a thin mana, energy or rage strip under it, level and class or creature type, and an active cast or channel. The window is one page of up to 36 rows, three columns of twelve; by default extra columns grow toward the screen center. Each row draws its own bar, so a row that is not in use leaves no visible box. The header counts every detected enemy.
 
 1. Copy the `GoblinEyeTargetWatch` folder into `World of Warcraft/_forever_/Interface/AddOns`.
 2. Restart WoW and enable **Goblin Eye Enemy Radar** on the AddOns screen.
@@ -14,7 +14,7 @@ Drag the title strip between fights to move the window. `/gewatch` toggles it, a
 
 ## Options
 
-Open **Options → AddOns → Goblin Eye**, or type `/gewatch options`. The page covers showing the radar and what it lists (all enemies, enemy players only, or display-only); window scale (50–150%), position lock, which way extra columns grow and a position reset; detection distance and ready rows; whether to turn enemy nameplates back on; numbers above nameplates and the hover effect (full, brackets only, or none); alerts, alert sound, rare and treasure alerts, the stealth warning and its range, how long before the same player alerts again, and player alerts in battlegrounds and arenas; exact clicks; and the grudge list. Window changes made during a fight apply when it ends. The slash commands still work.
+Open **Options → AddOns → Goblin Eye**, or type `/gewatch options`. The page covers showing the radar and what it lists (all enemies, enemy players only, or display-only); window scale (50–150%), position lock, which way extra columns grow and a position reset; detection distance and ready rows; whether to turn enemy nameplates back on; numbers above nameplates and the hover effect (full, brackets only, or none); alerts, alert sound, spoken callouts, rare and treasure alerts, the stealth warning and its range, how long before the same player alerts again, and player alerts in battlegrounds and arenas; exact clicks; and the grudge list. Window changes made during a fight apply when it ends. The slash commands still work.
 
 ## Targeting from the window
 
@@ -32,7 +32,7 @@ Before a fight, the addon can prepare extra buttons for names seen in the last t
 
 Match a row to the outlined number above the enemy’s nameplate. Hovering pulses the row’s armor-colored glow. Gold brackets close around the nameplate, a ring expands, an arrow bounces, and the number grows. Your current target has white lettering on an opaque dark background and a narrow gold stripe. Hovering an empty position has no visual effect. Right-click a row to pin it, and right-click again to release it.
 
-The title strip has a pulsing green light and a thin green underline. Each row has a dark gradient and a colored left edge. An orange bar shows an active cast or channel.
+The title strip has a pulsing green light and a thin green underline. Each row has a dark gradient and a colored left edge. An orange bar shows an active cast or channel. The strip under the health bar shows the enemy's current power in its own color: blue mana, red rage, yellow energy. It follows form changes, so a shapeshifting druid's strip switches with each form. Hidden amounts still draw, because WoW passes them straight to the bar. Enemies without power have no strip.
 
 ## Colors
 
@@ -42,7 +42,9 @@ Unselected rows use the contact color for their name, details, number and health
 
 When an enemy player comes into view, a banner zooms in near the top of the screen with their name and class in their armor color, accent lines in the same color and a raid-warning sound, then fades out. The dark banner zooms in, shows colored accent lines, then fades. It adds **targeting you** or **behind you** when WoW reports it. The same player alerts again only after two minutes out of view (adjustable in the options); players already around when you log in, reload or change zones are noted without an alert. When a living enemy player within 30 yards (adjustable) suddenly drops off the radar, the banner says they **vanished**, which usually means stealth. Bounty markers, treasure markers and minimap icons identified as rares or treasures can trigger one banner per marker. `/gewatch rares off` silences rares and treasures. `/gewatch alarm off` mutes all new banners and sounds. In battlegrounds and arenas, player alerts are off by default, since a big fight would alert constantly; turn them on in the options. Bounty, rare and treasure alerts still work there. Alerts never add rows: the list only shows enemies that are there.
 
-A row shows **Targeting you** in red when that enemy has you targeted, and **Behind camera** when the client reports it. When you die, enemy players who had you targeted are remembered, along with up to three damage contributors the meter identifies as players. These are possible attackers. The meter does not identify who landed the final blow. Their rows show **Death history** with the number of recorded encounters. Entries saved by older versions retain their original counts. `/gewatch grudges` lists them, `/gewatch grudges clear` forgets them, and `/gewatch alarm on` re-enables alerts.
+**Spoken callouts** (off by default; turn them on in the options or with `/gewatch speech on`) read short alerts aloud with WoW's text-to-speech voice and speed settings: "Enemy Ash Reed", "Lost contact, close" for a nearby enemy player who drops off the radar (it could be stealth, line of sight or a mount; the radar can't tell), "Frostbolt on you" for a cast aimed at you, and "Bounty nearby", "Rare nearby" or "Treasure nearby". They follow the same settings as the banners: `/gewatch alarm off`, the stealth warning, rare and treasure alerts and player alerts in battlegrounds and arenas all silence the matching callout. They don't depend on **Alert sound**, so you can use speech instead of the chime. A cast warning cuts off any other callout, and a newer cast warning replaces an older one; an arrival never interrupts a cast warning. (The names in quotes are examples.)
+
+A row shows **Targeting you** in red when that enemy has you targeted, and **Behind camera** when the client reports it. **→ YOU** on a cast bar means WoW reports that the spell being cast is aimed at you. That is separate from **Targeting you**: an enemy can have your pet selected and still cast at you, or have you selected and cast at someone else. When WoW keeps the answer hidden, the cast bar shows nothing extra. With spoken callouts on, each cast aimed at you is announced once. When you die, enemy players who had you targeted are remembered, along with up to three damage contributors the meter identifies as players. These are possible attackers. The meter does not identify who landed the final blow. Their rows show **Death history** with the number of recorded encounters. Entries saved by older versions retain their original counts. `/gewatch grudges` lists them, `/gewatch grudges clear` forgets them, and `/gewatch alarm on` re-enables alerts.
 
 ## Reading enemy distance
 
@@ -51,5 +53,7 @@ A row shows **Targeting you** in red when that enemy has you targeted, and **Beh
 - **Range unknown** means there are no usable results or the checks disagree.
 
 Range estimates use your learned hostile spells, chosen automatically, so their spacing varies by character; melee reach and unit size can shift the effective edges. WoW Forever does not give addons exact distances or positions for enemies, so there is no direction arrow.
+
+A small arrow beside the range shows the gap changing: pointing down when it closes, up when it opens. It appears only when the enemy moves into a band that lies wholly nearer or wholly farther than the previous one, confirmed by two readings in a row. It stays for about two and a half seconds, then fades over one. It describes the distance between you, which either of you can change: it does not say who moved. A narrower reading inside the old band is not movement, and an enemy that leaves and comes back starts without history.
 
 See [Blizzard's UI Add-On Development Policy](https://us.forums.blizzard.com/en/wow/t/ui-add-on-development-policy/24534/1) and [the Forever API reference](https://wowaddons.gg/forever-api).

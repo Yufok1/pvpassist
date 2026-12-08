@@ -4,7 +4,7 @@ local _, addon = ...
 -- saves and fresh installs behave the same.
 addon.defaults = {
     reach = 100, spareSlots = 12, alarm = true, rares = true,
-    alertSound = true, alarmGap = 120, vanish = true, vanishRange = 30, pvpAlerts = false,
+    alertSound = true, alarmGap = 120, vanish = true, vanishRange = 30, pvpAlerts = false, speech = false,
     scale = 100, locked = false, grow = "auto", plateNumbers = true, hoverFx = "full", autoPlates = true,
     exactStrip = false, cyclePacks = true,
     -- Options-page values kept elsewhere (settings.hidden, settings.playersOnly
@@ -166,6 +166,8 @@ local function build()
     header("Alerts")
     checkbox("alarm", "Alerts", "Banners and sounds for enemy players, bounties, rares and treasures.")
     checkbox("alertSound", "Alert sound", "Play a sound with each banner.")
+    checkbox("speech", "Spoken callouts",
+        "Read short alerts aloud with WoW's text-to-speech: enemy players arriving, lost contact close by, casts aimed at you, and bounty, rare and treasure markers. Follows the alert settings on this page.")
     checkbox("rares", "Rare and treasure alerts", "Banners for rares and treasures on the minimap.")
     checkbox("vanish", "Stealth warning", "Warn when a living enemy player close by suddenly drops off the radar.")
     slider("vanishRange", "Stealth warning range", "How close a vanished player must have been.", 10, 40, 5, yards)

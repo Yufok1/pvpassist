@@ -138,12 +138,24 @@ function addon.AlarmArrivals(settings, players)
     if first.behind then parts[#parts + 1] = "behind you" end
     if extra > 0 then parts[#parts + 1] = ("+%d more"):format(extra) end
     show(first.unit, first.name, table.concat(parts, " · "), alertSound)
+    addon.Speak("Enemy " .. first.name .. (first.onYou and ", targeting you" or "")
+        .. (extra > 0 and (", plus %d"):format(extra) or ""), addon.SpeechPriority.arrival)
 end
 
 -- A living enemy player close by whose nameplate dropped: likely stealth.
+-- The radar can't confirm stealth, so the spoken phrase only says what it saw.
 function addon.AlarmVanished(settings, name, upper)
     if playerAlertsMuted(settings) or not addon.Get("vanish") then return end
     show(nil, name, upper and ("vanished within %g yd"):format(upper) or "vanished nearby", alertSound)
+    addon.Speak("Lost contact, close", addon.SpeechPriority.lost)
+end
+
+-- A cast aimed at you: spoken only, once per cast (the caller tracks casts).
+-- The row's cast bar carries the visual cue.
+function addon.AlarmCastOnYou(settings, spell)
+    if playerAlertsMuted(settings) then return false end
+    local phrase = readable(spell, "string") and spell ~= "" and (spell .. " on you") or "Cast on you"
+    return addon.Speak(phrase, addon.SpeechPriority.cast)
 end
 
 function addon.GrudgeCount(settings, name)
@@ -229,10 +241,13 @@ local function marker(guid)
     seenMarker[guid] = true
     local s = settings()
     if s.alarm == false then return end
+    local phrase = label:sub(1, 1):upper() .. label:sub(2)
     if kind == markerTypes.PvPBounty then
         show(nil, name, label, alertSound)
+        addon.Speak(phrase, addon.SpeechPriority.marker)
     elseif s.rares ~= false then
         show(nil, name, label, SOUNDKIT and SOUNDKIT.MAP_PING)
+        addon.Speak(phrase, addon.SpeechPriority.marker)
     end
 end
 

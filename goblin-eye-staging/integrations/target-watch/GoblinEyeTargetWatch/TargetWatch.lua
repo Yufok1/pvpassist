@@ -88,18 +88,33 @@ local function makeRow()
     row.surface = row:CreateTexture(nil, "BACKGROUND")
     row.surface:SetAllPoints()
     row.health = addBar(row, 35, -17, 309, 3)
+    -- Mana, energy or rage: a thin strip directly under health.
+    row.power = addBar(row, 35, -20, 309, 2)
+    row.power:Hide()
     row.name = textAt(row, "GameFontHighlight", "TOPLEFT", 35, -3, 178, "LEFT")
     row.marker = row:CreateTexture(nil, "OVERLAY")
     row.marker:SetSize(14, 14)
     row.marker:SetPoint("TOPLEFT", 216, -3)
     row.marker:Hide()
     row.range = textAt(row, "GameFontHighlightSmall", "TOPRIGHT", -12, -5, 109, "RIGHT")
-    row.identity = textAt(row, "GameFontHighlightSmall", "TOPLEFT", 35, -21, 183, "LEFT")
+    -- Range trend: down while the gap closes, up while it opens.
+    row.trend = row:CreateTexture(nil, "OVERLAY")
+    row.trend:SetTexture("Interface\\Buttons\\UI-MicroStream-Yellow")
+    row.trend:SetDesaturated(true)
+    row.trend:SetSize(10, 10)
+    row.trend:SetPoint("LEFT", row.range, "RIGHT", 1, 0)
+    row.trend:Hide()
+    row.identity = textAt(row, "GameFontHighlightSmall", "TOPLEFT", 35, -23, 183, "LEFT")
     row.identity:SetTextColor(0.75, 0.80, 0.81)
-    row.cast = addBar(row, 35, -34, 183, 13)
+    row.cast = addBar(row, 35, -36, 183, 11)
     row.cast:SetStatusBarColor(0.85, 0.45, 0.12)
     row.castText = textAt(row.cast, "GameFontHighlightSmall", "LEFT", 4, 0, 175, "LEFT")
-    row.detail = textAt(row, "GameFontHighlightSmall", "TOPRIGHT", -12, -21, 122, "RIGHT")
+    -- The cast's own target is you (not the enemy's selected target).
+    row.castYou = textAt(row.cast, "GameFontHighlightSmall", "RIGHT", -4, 0, 48, "RIGHT")
+    row.castYou:SetText("→ YOU")
+    row.castYou:SetTextColor(1, 0.25, 0.2)
+    row.castYou:Hide()
+    row.detail = textAt(row, "GameFontHighlightSmall", "TOPRIGHT", -12, -23, 122, "RIGHT")
     row.detail:SetTextColor(0.87, 0.91, 0.91)
     row.contacts = textAt(row, "GameFontHighlightSmall", "BOTTOMRIGHT", -12, 2, 309, "RIGHT")
     -- Your target: a gold stripe with a gold haze fading across the row.
@@ -174,13 +189,15 @@ local function styleMember(row, card, head)
     row.name:SetShown(not card)
     local y = card and (head and -18 or -7) or -3
     rowAnchor(row.key, row, "TOPLEFT", card and 12 or 7, y - 2)
-    rowAnchor(row.identity, row, "TOPLEFT", card and 44 or 35, card and y or -21)
+    rowAnchor(row.identity, row, "TOPLEFT", card and 44 or 35, card and y or -23)
     rowAnchor(row.range, row, "TOPRIGHT", -12, y - 2)
     rowAnchor(row.health, row, "TOPLEFT", card and 44 or 35, y - 14)
     row.health:SetWidth(card and 299 or 309)
-    rowAnchor(row.cast, row, "TOPLEFT", card and 44 or 35, card and y - 18 or -34)
-    row.cast:SetHeight(card and 11 or 13)
-    rowAnchor(row.detail, row, "TOPRIGHT", -12, card and y - 17 or -21)
+    rowAnchor(row.power, row, "TOPLEFT", card and 44 or 35, y - 17)
+    row.power:SetWidth(card and 299 or 309)
+    rowAnchor(row.cast, row, "TOPLEFT", card and 44 or 35, card and y - 20 or -36)
+    row.cast:SetHeight(card and 9 or 11)
+    rowAnchor(row.detail, row, "TOPRIGHT", -12, card and y - 19 or -23)
     row.surface:ClearAllPoints()
     row.surface:SetPoint("TOPLEFT", row, "TOPLEFT", card and 8 or 0, head and -15 or 0)
     row.surface:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", card and -3 or 0, 0)
@@ -557,28 +574,207 @@ local function syncIndividualButtons(roster, counts)
     if changed then addon.RelayoutTargets() end
 end
 
-local function updateCast(row, unit)
+-- Is this cast aimed at you? Only a readable true counts. Each kind of answer
+-- (true, false, hidden, refused, unavailable) is noted once in the probe log.
+local castOutcomes = {}
+local function castAtPlayer(unit)
+    local outcome, result = "unavailable", nil
+    if type(PlayerIsSpellTarget) == "function" then
+        local ok, value = pcall(PlayerIsSpellTarget, unit)
+        if not ok then
+            outcome = "refused"
+        elseif issecretvalue(value) then
+            outcome = "hidden"
+        else
+            result = value == true
+            outcome = tostring(result)
+        end
+    end
+    if not castOutcomes[outcome] then
+        castOutcomes[outcome] = true
+        addon.Probe(("cast target check: %s (combat=%s)"):format(outcome, tostring(InCombatLockdown())))
+    end
+    return result
+end
+
+-- Which cast is this? The cast ID, else its start time, else the count of
+-- cast-start events for the unit, else how often a cast has appeared on the
+-- row's contact. A new key means a new cast, so "on you" is spoken once each.
+local castStarts = {}      -- unit token -> cast and channel starts seen
+local unitCastMemory = {}  -- target, focus, boss and arena contacts without a plate
+local function castMemoryFor(unit, plateToken)
+    local rec = plateToken and tracked[plateToken]
+    if rec then
+        rec.castMemory = rec.castMemory or { appearances = 0 }
+        return rec.castMemory
+    end
+    unitCastMemory[unit] = unitCastMemory[unit] or { appearances = 0 }
+    return unitCastMemory[unit]
+end
+
+local function castKey(memory, unit, channel)
+    local ok, start, id
+    if channel then
+        local okInfo, _, _, _, startMs = pcall(UnitChannelInfo, unit)
+        ok, start = okInfo, startMs
+    else
+        local okInfo, _, _, _, startMs, _, _, castID = pcall(UnitCastingInfo, unit)
+        ok, start, id = okInfo, startMs, castID
+    end
+    local kind = channel and "channel " or "cast "
+    if ok and not issecretvalue(id) and type(id) == "string" and id ~= "" then return kind .. "id " .. id end
+    if ok and not issecretvalue(start) and type(start) == "number" then return kind .. "start " .. start end
+    if castStarts[unit] then return kind .. "event " .. castStarts[unit] end
+    return kind .. "seen " .. memory.appearances
+end
+
+local function updateCast(row, unit, plateToken)
+    local memory = castMemoryFor(unit, plateToken)
     local duration = UnitCastingDuration(unit)
     local direction = Enum.StatusBarTimerDirection.ElapsedTime
-    local label
+    local label, channel
     if exists(duration) then
         label = UnitCastingInfo(unit)
     else
         duration = UnitChannelDuration(unit)
         direction = Enum.StatusBarTimerDirection.RemainingTime
         label = UnitChannelInfo(unit)
+        channel = true
     end
-    if exists(duration) then
-        row.cast:SetTimerDuration(duration, Enum.StatusBarInterpolation.Immediate, direction)
-        if exists(label) then
-            row.castText:SetText(label)
-        else
-            row.castText:SetText("Cast in progress")
-        end
-        row.cast:Show()
-    else
+    if not exists(duration) then
+        memory.active = false
         row.cast:Hide()
+        row.castYou:Hide()
+        return
     end
+    if not memory.active then
+        memory.active = true
+        memory.appearances = memory.appearances + 1
+    end
+    row.cast:SetTimerDuration(duration, Enum.StatusBarInterpolation.Immediate, direction)
+    if exists(label) then
+        row.castText:SetText(label)
+    else
+        row.castText:SetText("Cast in progress")
+    end
+    local onYou = castAtPlayer(unit) == true
+    row.castYou:SetShown(onYou)
+    row.castText:SetWidth(onYou and 125 or 175)
+    row.cast:Show()
+    if onYou then
+        local key = castKey(memory, unit, channel)
+        if memory.announced ~= key then
+            memory.announced = key
+            addon.AlarmCastOnYou(settings, label)
+        end
+    end
+end
+
+-- Power: the unit's current type, values handed straight to the bar like
+-- health, so a hidden amount still draws. A recycled row is always repainted
+-- or cleared here.
+local powerColors = {
+    [0] = { 0.25, 0.55, 1.00 },  -- mana
+    [1] = { 0.90, 0.20, 0.20 },  -- rage
+    [2] = { 1.00, 0.55, 0.25 },  -- focus
+    [3] = { 1.00, 0.88, 0.25 },  -- energy
+    [6] = { 0.00, 0.82, 1.00 },  -- runic power
+}
+local unknownPower = { 0.55, 0.60, 0.65 }
+
+local function clearPower(row)
+    row.power:Hide()
+    row.power:SetMinMaxValues(0, 1)
+    row.power:SetValue(0)
+    row.powerType = nil
+end
+
+local function updatePower(row, unit)
+    local okType, powerType = pcall(UnitPowerType, unit)
+    if not okType then return clearPower(row) end
+    local known = not issecretvalue(powerType) and type(powerType) == "number"
+    local kind = known and powerType or nil
+    local okMax, maxPower = pcall(UnitPowerMax, unit, kind)
+    local okPower, power = pcall(UnitPower, unit, kind)
+    if not (okMax and okPower and exists(maxPower) and exists(power)) then return clearPower(row) end
+    if not issecretvalue(maxPower) and (type(maxPower) ~= "number" or maxPower <= 0) then return clearPower(row) end
+    local key = known and powerType or "hidden"
+    if row.powerType ~= key then
+        row.powerType = key
+        local c = known and powerColors[powerType] or unknownPower
+        row.power:SetStatusBarColor(c[1], c[2], c[3])
+    end
+    row.power:SetMinMaxValues(0, maxPower)
+    row.power:SetValue(power)
+    row.power:Show()
+end
+
+-- Range trend. A reading is a reliable spell-range band (at least one bound),
+-- taken at most every 0.2 seconds. A new band counts once it is read twice in
+-- a row, and shows an arrow only if it lies wholly nearer or wholly farther
+-- than the band before it. The arrow describes the gap, which either of you
+-- can change. History lives on the contact and goes when the contact does.
+local trendHold, trendFade, trendSpacing = 2.5, 1, 0.2
+
+local function sameBand(a, b) return a.lower == b.lower and a.upper == b.upper end
+
+local function crossed(from, to)
+    if to.upper and from.lower and to.upper <= from.lower then return "closing" end
+    if to.lower and from.upper and to.lower >= from.upper then return "opening" end
+end
+
+local function noteRange(rec, lower, upper, now)
+    local t = rec.trend
+    if not t then
+        t = { count = 0 }
+        rec.trend = t
+    end
+    if t.at and now - t.at < trendSpacing then return end
+    t.at = now
+    if not lower and not upper then
+        t.candidate, t.count = nil, 0
+        return
+    end
+    local band = { lower = lower, upper = upper }
+    if t.stable and sameBand(t.stable, band) then
+        t.candidate, t.count = nil, 0
+        return
+    end
+    if t.candidate and sameBand(t.candidate, band) then
+        t.count = t.count + 1
+    else
+        t.candidate, t.count = band, 1
+    end
+    if t.count >= 2 then
+        local direction = t.stable and crossed(t.stable, band)
+        if direction then t.direction, t.since = direction, now end
+        t.stable, t.candidate, t.count = band, nil, 0
+    end
+end
+
+local function updateTrend(row, rec, now)
+    local t = rec and rec.trend
+    local age = t and t.direction and now - t.since
+    if age and age >= trendHold + trendFade then
+        t.direction, age = nil, nil
+    end
+    if not age then
+        row.trend:Hide()
+        row.trendDirection = nil
+        return
+    end
+    if row.trendDirection ~= t.direction then
+        row.trendDirection = t.direction
+        if t.direction == "closing" then
+            row.trend:SetTexCoord(0, 1, 0, 1)
+            row.trend:SetVertexColor(1, 0.5, 0.2)
+        else
+            row.trend:SetTexCoord(0, 1, 1, 0)
+            row.trend:SetVertexColor(0.45, 0.85, 1)
+        end
+    end
+    row.trend:SetAlpha(age <= trendHold and 1 or 1 - (age - trendHold) / trendFade)
+    row.trend:Show()
 end
 
 local function updateRow(row, unit, label, plateToken, range, contactInfo)
@@ -615,7 +811,9 @@ local function updateRow(row, unit, label, plateToken, range, contactInfo)
         row.health:SetValue(0)
     end
 
-    updateCast(row, unit)
+    updatePower(row, unit)
+    updateCast(row, unit, plateToken)
+    updateTrend(row, plateToken and tracked[plateToken], GetTime())
     row.pinned = plateToken and lockedPlate == plateToken
     row.current:SetShown(current)
     row.currentHaze:SetShown(current)
@@ -710,6 +908,7 @@ end
 local function addContact(roster, unit, role, plateToken)
     local range, lower, upper = addon.UnitRangeLabel(plateToken or unit)
     local contact = tracked[plateToken]
+    if contact then noteRange(contact, lower, upper, GetTime()) end
     roster[#roster+1] = {
         unit = unit, role = role, plate = plateToken, range = range,
         band = upper and 1 or (lower and 2 or 3),
@@ -910,6 +1109,9 @@ refresh = function()
     for index = visibleSlots + 1, visibleRows do
         addon.ClearLink(rows[index])
         addon.SetRowZone(rows[index], nil)
+        clearPower(rows[index])
+        updateTrend(rows[index], nil)
+        rows[index].castYou:Hide()
         rows[index]:Hide()
     end
     visibleRows = visibleSlots
@@ -1167,7 +1369,20 @@ for _, event in ipairs({
 }) do
     events:RegisterEvent(event)
 end
+-- Cast starts only mark a new cast for the "on you" callout; the regular
+-- refresh paints it.
+for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START" }) do
+    pcall(events.RegisterEvent, events, event)
+end
 events:SetScript("OnEvent", function(self, event, unit)
+    if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+        if not issecretvalue(unit) and type(unit) == "string" then
+            castStarts[unit] = (castStarts[unit] or 0) + 1
+        end
+        return
+    end
+    if event == "PLAYER_TARGET_CHANGED" then unitCastMemory.target = nil end
+    if event == "PLAYER_FOCUS_CHANGED" then unitCastMemory.focus = nil end
     if event == "ADDON_LOADED" then
         if unit ~= addonName then
             return
@@ -1404,6 +1619,9 @@ SlashCmdList.GOBLINEYETARGETWATCH = function(message)
     elseif command == "alarm on" or command == "alarm off" then
         settings.alarm = command == "alarm on"
         print(("Goblin Eye: all alerts %s."):format(settings.alarm and "on" or "off"))
+    elseif command == "speech on" or command == "speech off" then
+        settings.speech = command == "speech on"
+        print(("Goblin Eye: spoken callouts %s."):format(settings.speech and "on" or "off"))
     elseif command == "grudges" then
         print(addon.GrudgeSummary())
     elseif command == "grudges clear" then
@@ -1412,6 +1630,6 @@ SlashCmdList.GOBLINEYETARGETWATCH = function(message)
     elseif command == "reset" then
         if addon.ResetPosition() then print("Goblin Eye will move the window after combat.") end
     else
-        print("Goblin Eye Enemy Radar: /gewatch options opens the settings. Commands: /gewatch, /gewatch targets, /gewatch players, /gewatch all, /gewatch radar, /gewatch status, /gewatch distance [yards], /gewatch spares <0-12>, /gewatch alarm on|off, /gewatch rares on|off, /gewatch grudges, /gewatch grudges clear, /gewatch reset.")
+        print("Goblin Eye Enemy Radar: /gewatch options opens the settings. Commands: /gewatch, /gewatch targets, /gewatch players, /gewatch all, /gewatch radar, /gewatch status, /gewatch distance [yards], /gewatch spares <0-12>, /gewatch alarm on|off, /gewatch speech on|off, /gewatch rares on|off, /gewatch grudges, /gewatch grudges clear, /gewatch reset.")
     end
 end

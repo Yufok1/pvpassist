@@ -2,11 +2,12 @@
 ## AllowLoadGameType: forever
 ## Title: Goblin Eye Enemy Radar
 ## Notes: Nearby enemies, with estimated distance, class, health, and casts.
-## Version: 0.35.3
+## Version: 0.36.0
 ## License: MIT
 ## SavedVariablesPerCharacter: GoblinEyeTargetWatchDB
 
 Options.lua
+Speech.lua
 Diagnostics.lua
 Range.lua
 Links.lua

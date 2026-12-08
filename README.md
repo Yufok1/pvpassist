@@ -1,6 +1,6 @@
 # Goblin Eye Enemy Radar
 
-![Version](https://img.shields.io/badge/version-0.35.3-3fb950)
+![Version](https://img.shields.io/badge/version-0.36.0-3fb950)
 ![WoW Forever](https://img.shields.io/badge/WoW%20Forever-1.60.1-c69b3a)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
@@ -16,8 +16,10 @@ Goblin Eye Enemy Radar is an enemy radar for **World of Warcraft: Forever**. It 
 - **Click to target.** Rows are secure targeting buttons. Same-named NPCs are grouped, and clicking a member row moves through the copies the game can identify.
 - **Numbered nameplates.** Each row's number also appears over its enemy's nameplate. Hovering a row pulses the row and puts gold brackets, a ring and an arrow on the matching nameplate.
 - **Armor colors.** Enemy players are colored by armor type: green for cloth, yellow-green for leather, orange for mail and red for plate. In battlegrounds and arenas, where WoW hides classes, the class comes from the scoreboard.
-- **Range estimates.** Distance comes from your character's learned hostile spells and is shown as a band, such as `~20–30 yd`.
-- **Alerts.** A banner and sound when an enemy player comes into view, plus warnings when someone is targeting you, is behind you or vanishes nearby (possible stealth). Supported rare and treasure markers can also alert.
+- **Range estimates.** Distance comes from your character's learned hostile spells and is shown as a band, such as `~20–30 yd`. A small arrow shows the gap closing or opening.
+- **Enemy power.** A thin mana, energy or rage strip under each health bar.
+- **Casts aimed at you.** `→ YOU` on a cast bar when WoW reports that the spell is aimed at you, separate from the enemy having you selected.
+- **Alerts.** A banner and sound (or opt-in spoken callouts) when an enemy player comes into view, plus warnings when someone is targeting you, is behind you or vanishes nearby (possible stealth). Supported rare and treasure markers can also alert.
 - **Grudge list.** Players who had you targeted or damaged you before you died, with how many times.
 - **Options page.** Every setting lives in **Options → AddOns → Goblin Eye**.
 
@@ -41,6 +43,7 @@ Goblin Eye Enemy Radar is an enemy radar for **World of Warcraft: Forever**. It 
 | `/gewatch distance [yards]` | Show or request the nameplate reach (20–200) |
 | `/gewatch spares <0-12>` | Extra targeting buttons for enemies that join mid-fight |
 | `/gewatch alarm on\|off` | Turn all alerts on or off |
+| `/gewatch speech on\|off` | Turn spoken callouts on or off |
 | `/gewatch rares on\|off` | Turn rare and treasure alerts on or off |
 | `/gewatch grudges` | List players linked to your deaths |
 | `/gewatch grudges clear` | Clear the grudge list |
