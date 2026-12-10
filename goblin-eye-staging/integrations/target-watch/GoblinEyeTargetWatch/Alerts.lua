@@ -118,6 +118,21 @@ local function playerAlertsMuted(settings)
     return settings.alarm == false or (addon.InPvpInstance() and not addon.Get("pvpAlerts"))
 end
 
+-- While the voice is on in combat, banners stay silent: the voice speaks.
+local function bannerSound()
+    if addon.Get("speech") and InCombatLockdown() then return nil end
+    return alertSound
+end
+
+local function firstName(name) return name:match("^%S+") or name end
+
+-- A killer worth naming aloud: their damage was on your death, or they were
+-- there for two or more of your deaths.
+local function returning(settings, name)
+    local g = name and settings.grudges and settings.grudges[name]
+    return g and (g.hit or g.count >= 2)
+end
+
 -- players: { name, unit, behind, onYou } for each enemy player in view.
 function addon.AlarmArrivals(settings, players)
     local now = GetTime()
@@ -128,6 +143,9 @@ function addon.AlarmArrivals(settings, players)
         lastSeen[p.name] = now
         if (not before or now - before > gap) and now >= quietUntil then
             if first then extra = extra + 1 else first = p end
+            if settings.alarm ~= false and not addon.InPvpInstance() and returning(settings, p.name) then
+                addon.VoiceEvent(firstName(p.name) .. " back", 3.3)
+            end
         end
     end
     if not first or playerAlertsMuted(settings) then return end
@@ -137,25 +155,50 @@ function addon.AlarmArrivals(settings, players)
     if first.onYou then parts[#parts + 1] = "targeting you" end
     if first.behind then parts[#parts + 1] = "behind you" end
     if extra > 0 then parts[#parts + 1] = ("+%d more"):format(extra) end
-    show(first.unit, first.name, table.concat(parts, " · "), alertSound)
-    addon.Speak("Enemy " .. first.name .. (first.onYou and ", targeting you" or "")
-        .. (extra > 0 and (", plus %d"):format(extra) or ""), addon.SpeechPriority.arrival)
+    show(first.unit, first.name, table.concat(parts, " · "), bannerSound())
+end
+
+-- Reinforcements: three or more enemy players new to the radar within a few
+-- seconds; in the open world during a fight, any one. A name counts as new
+-- after half a minute out of view, so plates that flicker at the edge of
+-- range never add up. Later arrivals join the open wave; it stays on screen
+-- a few seconds after the last one.
+local waveSeen, arrivals, wave, waveId = {}, {}, nil, 0
+local waveMemory, waveWindow, waveShown, waveSize = 30, 4, 8, 3
+
+function addon.TrackWaves(players)
+    local now = GetTime()
+    local fresh = 0
+    for _, p in ipairs(players) do
+        local before = waveSeen[p.name]
+        waveSeen[p.name] = now
+        if (not before or now - before > waveMemory) and now >= quietUntil then
+            fresh = fresh + 1
+            arrivals[#arrivals + 1] = now
+        end
+    end
+    while arrivals[1] and now - arrivals[1] > waveWindow do table.remove(arrivals, 1) end
+    if wave and now - wave.last <= waveWindow then
+        if fresh > 0 then wave.count, wave.last = wave.count + fresh, now end
+    elseif #arrivals >= ((InCombatLockdown() and not addon.InPvpInstance()) and 1 or waveSize) then
+        waveId = waveId + 1
+        wave = { id = waveId, count = #arrivals, last = now }
+    end
+end
+
+-- The current wave while it is on screen, else nil.
+function addon.CurrentWave()
+    if wave and GetTime() - wave.last <= waveShown then return wave end
 end
 
 -- A living enemy player close by whose nameplate dropped: likely stealth.
--- The radar can't confirm stealth, so the spoken phrase only says what it saw.
-function addon.AlarmVanished(settings, name, upper)
-    if playerAlertsMuted(settings) or not addon.Get("vanish") then return end
-    show(nil, name, upper and ("vanished within %g yd"):format(upper) or "vanished nearby", alertSound)
-    addon.Speak("Lost contact, close", addon.SpeechPriority.lost)
-end
-
--- A cast aimed at you: spoken only, once per cast (the caller tracks casts).
--- The row's cast bar carries the visual cue.
-function addon.AlarmCastOnYou(settings, spell)
-    if playerAlertsMuted(settings) then return false end
-    local phrase = readable(spell, "string") and spell ~= "" and (spell .. " on you") or "Cast on you"
-    return addon.Speak(phrase, addon.SpeechPriority.cast)
+-- Spoken only when that enemy had you targeted in the last five seconds.
+function addon.AlarmVanished(settings, name, upper, wasOnYou)
+    if settings.alarm == false or not addon.Get("vanish") then return end
+    if wasOnYou then addon.VoiceEvent(firstName(name) .. " vanished", 3.4) end
+    if playerAlertsMuted(settings) then return end
+    show(nil, name, upper and ("vanished within %g yd"):format(upper) or "vanished nearby",
+        wasOnYou and bannerSound() or alertSound)
 end
 
 function addon.GrudgeCount(settings, name)
@@ -163,20 +206,22 @@ function addon.GrudgeCount(settings, name)
     return g and g.count
 end
 
--- names: enemy players who killed you.
-function addon.RecordGrudges(settings, names)
+-- names: enemy players who killed you. hit: names WoW's damage meter
+-- confirms damaged you in that fight.
+function addon.RecordGrudges(settings, names, hit)
     settings.grudges = settings.grudges or {}
     for _, name in ipairs(names) do
         local g = settings.grudges[name] or { count = 0 }
         g.count, g.last = g.count + 1, time()
+        if hit and hit[name] then g.hit = true end
         settings.grudges[name] = g
         print(("Goblin Eye: %s recorded at your death (%d total)."):format(name, g.count))
     end
 end
 
 -- After a death: the players whose damage you took in that fight, most
--- damage first, from WoW's own damage meter. Returns names and a note on
--- what the meter gave, for the probe log.
+-- damage first, from WoW's own damage meter. Returns names, a note on what
+-- the meter gave (for the probe log), and each name's damage.
 function addon.MeterKillers()
     if not (C_DamageMeter and C_DamageMeter.GetCombatSessionSourceFromType and Enum.DamageMeterType) then
         return {}, "no damage meter"
@@ -208,7 +253,7 @@ function addon.MeterKillers()
     local names = {}
     for i = 1, math.min(3, #order) do names[i] = order[i] end
     return names, ("meter: %d spells, %d hidden, players %s"):format(#spells, hidden,
-        #names > 0 and table.concat(names, ", ") or "none")
+        #names > 0 and table.concat(names, ", ") or "none"), damage
 end
 
 -- Minimap markers: bountied players, rares and treasures, once each.
@@ -241,13 +286,10 @@ local function marker(guid)
     seenMarker[guid] = true
     local s = settings()
     if s.alarm == false then return end
-    local phrase = label:sub(1, 1):upper() .. label:sub(2)
     if kind == markerTypes.PvPBounty then
         show(nil, name, label, alertSound)
-        addon.Speak(phrase, addon.SpeechPriority.marker)
     elseif s.rares ~= false then
         show(nil, name, label, SOUNDKIT and SOUNDKIT.MAP_PING)
-        addon.Speak(phrase, addon.SpeechPriority.marker)
     end
 end
 

@@ -5,26 +5,46 @@ Summary
 Track enemies in WoW Forever with a compact roster, spell-based range estimates and numbered nameplates that match each enemy to its row.
 
 Description
-Enable enemy nameplates and type /gewatch to toggle your radar. Each row shows an enemy’s health, mana, energy or rage, estimated range and active cast. A small arrow beside the range shows the gap closing or opening, and → YOU on a cast bar means the spell is aimed at you. Hover a row to highlight the matching nameplate with gold brackets and a bouncing arrow. A gold stripe marks your current target. Right-click a nameplate contact’s row to pin it.
+Enable enemy nameplates and type /gewatch to toggle your radar. Each row shows an enemy’s health, mana, energy or rage, estimated range and active cast. A small arrow beside the range shows the gap closing or opening, and → YOU on a cast bar means the spell is aimed at you. Hover a row to highlight the matching nameplate with gold brackets and a bouncing arrow. A gold outline and YOUR TARGET badge mark the enemy you have selected. Right-click a nameplate contact’s row to pin it.
 
-Use /gewatch players for enemy players, /gewatch targets for all enemies or /gewatch radar for a display-only list. There are up to 36 rows. Between fights, the addon sorts contacts by estimated range and prepares click targets. During combat, rows close up when enemies leave. A prepared row that stays in place can still target its enemy. For a track-only row, click the enemy’s world nameplate. Experimental exact clicks are off by default. Combat targeting of same-named enemies still needs in-game verification.
+Use /gewatch players for enemy players, /gewatch targets for all enemies or /gewatch radar for a display-only list. The radar shows up to 20 enemies in one fixed-width column. Between fights, the addon sorts contacts by estimated range and prepares click targets. During combat, enemies stay in their rows as distances change and others leave. A row with a matching prepared button can still target its enemy. For a track-only row, click the enemy’s world nameplate. Experimental exact clicks are off by default. Combat targeting of same-named enemies still needs in-game verification.
 
-Nearby enemy players and supported minimap markers can trigger a banner and sound. Player alerts stay quiet in battlegrounds and arenas unless you turn them on. Turn on spoken callouts in the options or with /gewatch speech on to hear short alerts through WoW’s text-to-speech. Use /gewatch alarm off to mute all alerts or /gewatch rares off for just rares and treasures. /gewatch grudges shows players associated with your deaths.
+Nearby enemy players and supported minimap markers can trigger a banner and sound. Player alerts stay quiet in battlegrounds and arenas unless you turn them on. Turn on spoken callouts in the options or with /gewatch speech on to hear short calls in battlegrounds and arenas, such as Ash on you, 2 on healer or 3 incoming. Use /gewatch alarm off to mute all alerts or /gewatch rares off for just rares and treasures. /gewatch grudges shows players associated with your deaths.
 
-The radar uses contacts the game exposes and estimates range from your character’s learned spells. It can also list a hostile target, focus, boss or arena opponent. At login it requests offscreen nameplates on first setup and a 100-yard nameplate distance by default. /gewatch distance shows what the client accepted. Same-named NPCs can share a targeting action. Click their world nameplates to select a particular one.
+The radar uses the contacts the game exposes and estimates range from your character’s learned spells. It can also list a hostile target, focus, boss or arena opponent. WoW controls nameplate visibility and distance. /gewatch distance reports the game’s distance settings. Same-named NPCs can share a targeting action. Click their world nameplates to select a particular one.
 
 Every setting is also in Options → AddOns → Goblin Eye, or type /gewatch options.
 
 Designed for WoW Forever 1.60.1. No additional addons are required.
 
 File display name
-Goblin Eye Enemy Radar 0.36.0
+Goblin Eye Enemy Radar 0.39.0
 
 Changelog
+• Fixed: a crowd of near mobs could hide an enemy player, and the voice stayed silent about enemies without a row. Enemy players and anything targeting you now always get a row: out of combat they take the farthest mobs' rows; in a fight with every row held, the lowest mob row, tracking only. The voice listens to every enemy in view.
+• The probe log records whether WoW shows who a mob is attacking (you or your pet), ahead of PvE calls.
+• Voice everywhere, in three tiers. Warnings cut in at once: "Ash on you", or "3 on you" when several enemy players target you; a count speaks only when it rises. Cautions wait their turn, at most three per 30 seconds: "2 on healer", "1 incoming" (a new enemy player mid-fight in the open world), "Ash back" (a returning killer), "Ash vanished" (an enemy that just had you targeted) and "3 on Ash" (team focus). An enemy on a teammate is no longer spoken; its row shows → and the teammate's name.
+• Alert strip above the title: a red ON YOU count while enemy players target you, and the last spoken words for four seconds.
+• Rows that target you get a red ON YOU badge and a red left edge.
+• The title strip shows the odds in amber, such as 1v3, when you are outnumbered by two or more.
+• Death recap card after a death to enemy players: the killing blow when WoW reveals it, damage taken by player, who had you targeted and the fight length. Click to close.
+• Healers are also recognized by habit: a teammate who keeps teammates targeted.
+• Battleground rows tag enemy healers from the scoreboard. Levels use WoW's difficulty colors. The live light no longer pulses.
+• Removed the exact-clicks experiment: WoW Forever 1.60.1 blocks clickable enemy nameplates.
+• /gewatch status also reports the nameplate height limits.
+• Fixed a cleared row that could keep stale click handling.
+• Healer watch: healers are found automatically from WoW's group role or the battleground scoreboard: the listed spec, or healing well above damage where the spec is blank. Two or more enemy players on one healer mark their rows On healer and put the count in the title strip. The voice says "2 on healer".
+• Reinforcements: three or more new enemy players within a few seconds show +3 incoming in the title strip. The voice says "3 incoming".
+• Your selected enemy is never pushed off a full list. If every row is held during a fight, its name, health and cast show above the title strip.
+• Voice calls are terse: enemy names and ally counts only.
+• Restored dragging the radar near the bottom of the screen. The screen edge keeps the title accessible while the rows follow the saved position.
+• The radar uses one fixed-width column of up to 20 same-size rows. The header and rows keep their dimensions as the list fills.
+• Keep every visible enemy in its row during combat. Departed enemies leave gaps, and the list sorts by range again after combat.
+• Removed changes to WoW’s saved enemy nameplate visibility, offscreen plates and distance. The distance command now reports the game settings.
 • Enemy power: a thin mana, energy or rage strip under each health bar, including grouped rows. It follows druid forms.
 • Range trend arrows: a small arrow beside the range when the gap closes or opens across your spell-range bands, confirmed over two readings, then faded out.
-• Spoken callouts (opt-in): short alerts through WoW’s text-to-speech, following the existing alert settings. A nearby enemy player who drops off the radar is “Lost contact, close”. Cast warnings take priority over arrivals.
-• Cast on you: → YOU on a cast bar when WoW reports that the spell is aimed at you, spoken once per cast with callouts on. This is separate from the enemy having you selected.
+• The PvP targeting voice calls enemy names and ally counts. It prioritizes enemies targeting you and your team’s focus.
+• Cast on you: → YOU on a cast bar when WoW reports that the spell is aimed at you. This is separate from the enemy having you selected.
 • Exact clicks (experimental) are now off by default and no longer print a chat message. Turn them on in the options to test them.
 • Same-named NPCs appear in an expanded group with a shared heading and an individual numbered row for every visible member.
 • Click any pack member row to advance through individually reachable copies outside combat. Prepared pack rows use exact-name targeting during combat.
@@ -32,13 +52,11 @@ Changelog
 • Restored normal name targeting for duplicate-name rows when experimental clicks are off. WoW chooses the matching copy.
 • Prepared targeting buttons remain clickable when experimental nameplate targeting is enabled.
 • Experimental row targeting now keeps world bars normal-sized, logs the delayed plate size and suppresses ambiguous name actions for known duplicates.
-• Added an options page: Options → AddOns → Goblin Eye, or /gewatch options. It has every slash-command setting plus window scale, position lock, column direction, alert sound, alert repeat time, stealth warning and range, numbers above nameplates, hover effect and automatic enemy nameplates.
+• Added an options page: Options → AddOns → Goblin Eye, or /gewatch options. Controls include window scale, position lock, alert sound, alert repeat time, stealth warning and range, numbers above nameplates and the hover effect.
 • Player alerts are now off in battlegrounds and arenas by default. Turn them on in the options. Bounty, rare and treasure alerts are unaffected.
-• If enemy nameplates are switched off while the radar is shown, it turns them back on outside combat and says so once. Hide the radar with /gewatch to keep them off.
 • Restored armor colors in battlegrounds and arenas. WoW hides enemy classes there, so the radar reads each player's class from the scoreboard. Plate is red and cloth is green.
 • Recover active nameplate tokens after a reload. Added /gewatch status for tracking diagnostics.
-• Empty positions no longer react to mouseover. The selected target uses white lettering on an opaque dark row with a narrow gold stripe.
-• Closed gaps in the combat roster when enemies leave. Contacts fill consecutive rows, even when a surviving enemy previously occupied the last column.
+• Empty positions no longer react to mouseover. Your selected enemy now has an amber background, gold outline and YOUR TARGET badge.
 • Reduced repeated panel positioning, empty-row painting and unnecessary nameplate marker updates.
 • Corrected class-color cache collisions and death-history filtering for players who share a first name. Unclassified damage-meter entries are skipped.
 • Made the master alarm setting apply to treasure and rare markers. Ordinary points of interest no longer trigger rare alerts.
@@ -56,7 +74,7 @@ Project avatar: curseforge/GoblinEye.png
 Gallery caption: Simulated encounter rendered from sample roster data in Goblin Eye Enemy Radar 0.32.1.
 
 Author notes
-Mock tests cover combat gaps, frozen targeting bindings, minimap filtering, armor identity and death attribution. Before promoting the beta, check dense combat, track-only clicks, same-named NPCs, hidden-class colors, real minimap markers and damage-meter results in the Forever client.
+Mock tests cover stable combat rows, frozen targeting bindings, minimap filtering, armor identity and death attribution. Before promoting the beta, check dense combat, track-only clicks, same-named NPCs, hidden-class colors, real minimap markers and damage-meter results in the Forever client.
 
 The project avatar was created with the built-in image generator. Prompt used:
 Square project icon for Goblin Eye Enemy Radar. A single luminous green slit-pupil eye inside a weathered brass monocle, with four small gold targeting brackets on charcoal. Bold silhouette, hand-painted fantasy craftsmanship, readable at thumbnail size. No text, watermark or existing game branding.

@@ -115,51 +115,152 @@ end
 -- out of combat, and refuses the color curve. The scoreboard still lists each
 -- player's class. It only colors rows the radar already shows; it never adds
 -- one. Rebuilt per instance, so nothing carries over into the open world.
-local scoreByKey, scoreByFirst = {}, {}
+local scoreByKey, scoreByFirst, healerByKey = {}, {}, {}
+-- How many scoreboard rows gave a spec name and a healing number, for the log.
+local scoreSpecs, scoreHealing = 0, 0
 local inPvpInstance = false
 
--- GetBattlefieldScore returns name first; the class token is one of the rest.
-local function scoreRow(ok, name, ...)
-    if not ok then return end
-    for k = 1, select("#", ...) do
-        local value = select(k, ...)
-        if classColor(value) then return name, value end
+-- Healer specs, by the name the scoreboard shows. WoW's class data gives each
+-- spec's role in the client's language; English names are the fallback.
+local englishHealers = {Restoration = true, Holy = true, Discipline = true, Mistweaver = true, Preservation = true}
+local specRoles = {}
+local function healerSpec(token, spec)
+    if not readableString(spec) or not readableString(token) then return false end
+    local key = token .. "|" .. spec
+    if specRoles[key] == nil then
+        local found = englishHealers[spec] == true
+        pcall(function()
+            for classID = 1, GetNumClasses() do
+                local _, classToken = GetClassInfo(classID)
+                if classToken == token then
+                    for i = 1, GetNumSpecializationsForClassID(classID) do
+                        local _, name, _, _, role = GetSpecializationInfoForClassID(classID, i)
+                        if name == spec then found = role == "HEALER" end
+                    end
+                end
+            end
+        end)
+        specRoles[key] = found
     end
+    return specRoles[key]
 end
 
+local function count(value)
+    if not issecretvalue(value) and type(value) == "number" then return value end
+end
+
+-- GetBattlefieldScore returns name first; the class token is one of the rest,
+-- followed by damage and healing done. A spec name may be a later text value.
+local function scoreRow(ok, name, ...)
+    if not ok then return end
+    local token, at, healer
+    for k = 1, select("#", ...) do
+        local value = select(k, ...)
+        if not token and classColor(value) then token, at = value, k end
+    end
+    if not token then return end
+    for k = 1, select("#", ...) do
+        if healerSpec(token, select(k, ...)) then healer = true end
+    end
+    return name, token, healer, count((select(at + 1, ...))), count((select(at + 2, ...)))
+end
+
+-- Once per match, what the scoreboard offers: field names and kinds only.
+local scoreProbed = false
+local function probeScore(info, ...)
+    if scoreProbed then return end
+    scoreProbed = true
+    local parts = {}
+    if type(info) == "table" then
+        for key, value in pairs(info) do
+            local kind = issecretvalue(value) and "secret" or type(value)
+            if key == "talentSpec" or key == "roleAssigned" then kind = kind .. "=" .. tostring(value) end
+            parts[#parts + 1] = tostring(key) .. ":" .. kind
+        end
+        table.sort(parts)
+    else
+        for k = 1, select("#", ...) do
+            local value = select(k, ...)
+            parts[#parts + 1] = issecretvalue(value) and "secret" or type(value)
+        end
+    end
+    addon.Probe("scoreboard row: " .. (#parts > 0 and table.concat(parts, " ") or "empty"))
+end
+
+-- Healers: the listed spec where WoW gives one, else the numbers. Someone
+-- whose healing is at least one and a half times their damage, and at least
+-- a quarter of the match's top healing, is healing for their team.
 local function learnScoreboard()
     if not GetNumBattlefieldScores then return end
-    local okCount, count = pcall(GetNumBattlefieldScores)
-    if not okCount or issecretvalue(count) or type(count) ~= "number" or count < 1 then return end
-    local byKey, byFirst = {}, {}
-    for i = 1, count do
-        local name, guid, token
+    local okCount, total = pcall(GetNumBattlefieldScores)
+    if not okCount or issecretvalue(total) or type(total) ~= "number" or total < 1 then return end
+    local rows, topHealing, specs = {}, 0, 0
+    for i = 1, total do
+        local r = {}
         if C_PvP and C_PvP.GetScoreInfo then
             local ok, info = pcall(C_PvP.GetScoreInfo, i)
             if ok and not issecretvalue(info) and type(info) == "table" then
-                name, guid, token = info.name, info.guid, info.classToken
+                probeScore(info)
+                r.name, r.guid, r.token = info.name, info.guid, info.classToken
+                r.damage, r.healing = count(info.damageDone), count(info.healingDone)
+                if readableString(info.talentSpec) then specs = specs + 1 end
+                r.spec = healerSpec(r.token, info.talentSpec)
             end
         end
-        if not classColor(token) and GetBattlefieldScore then
-            name, token = scoreRow(pcall(GetBattlefieldScore, i))
+        if not classColor(r.token) and GetBattlefieldScore then
+            local results = {pcall(GetBattlefieldScore, i)}
+            if results[1] then probeScore(nil, unpack(results, 2)) end
+            r.name, r.token, r.spec, r.damage, r.healing = scoreRow(unpack(results))
         end
-        if classColor(token) then
-            if readableString(guid) then byKey[guid] = token end
-            if readableString(name) then
-                local bare = name:match("^[^-]+") or name
-                byKey[name], byKey[bare] = token, token
-                -- A first name identifies a player only when nobody else in
-                -- the match with that first name has a different class.
-                local first = bare:match("^%S+")
-                if first then
-                    if byFirst[first] == nil then byFirst[first] = token
-                    elseif byFirst[first] ~= token then byFirst[first] = false end
-                end
+        if classColor(r.token) then
+            rows[#rows + 1] = r
+            if r.healing and r.healing > topHealing then topHealing = r.healing end
+        end
+    end
+    local byKey, byFirst, healers = {}, {}, {}
+    for _, r in ipairs(rows) do
+        local token, name, guid = r.token, r.name, r.guid
+        local healer = r.spec or (r.healing and r.healing > 0 and r.healing >= 1.5 * (r.damage or 0)
+            and r.healing >= topHealing / 4) or false
+        if readableString(guid) then
+            byKey[guid] = token
+            if healer then healers[guid] = true end
+        end
+        if readableString(name) then
+            local bare = name:match("^[^-]+") or name
+            byKey[name], byKey[bare] = token, token
+            if healer then healers[name], healers[bare] = true, true end
+            -- A first name identifies a player only when nobody else in
+            -- the match with that first name has a different class.
+            local first = bare:match("^%S+")
+            if first then
+                if byFirst[first] == nil then byFirst[first] = token
+                elseif byFirst[first] ~= token then byFirst[first] = false end
             end
         end
     end
-    if next(byKey) then scoreByKey, scoreByFirst = byKey, byFirst end
+    if next(byKey) then
+        scoreByKey, scoreByFirst, healerByKey, scoreSpecs = byKey, byFirst, healers, specs
+        scoreHealing = 0
+        for _, r in ipairs(rows) do
+            if r.healing then scoreHealing = scoreHealing + 1 end
+        end
+    end
 end
+
+-- Is this group member a healer? WoW's group role first, else the spec the
+-- battleground scoreboard lists. Returns where the answer came from.
+function addon.HealerSource(unit)
+    local ok, role = pcall(UnitGroupRolesAssigned, unit)
+    if ok and readableString(role) and role == "HEALER" then return "role" end
+    if next(healerByKey) then
+        for _, key in ipairs((unitKeys(unit))) do
+            if healerByKey[key] then return "scoreboard" end
+        end
+    end
+end
+
+function addon.ScoreboardSpecs() return scoreSpecs, scoreHealing end
 
 local function scoreboardClass(unit, keys)
     if not next(scoreByKey) then return nil end
@@ -184,7 +285,8 @@ scoreEvents:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_ENTERING_WORLD" then
         local kind = IsInInstance and select(2, IsInInstance())
         inPvpInstance = readableString(kind) and (kind == "pvp" or kind == "arena") or false
-        scoreByKey, scoreByFirst = {}, {}
+        scoreByKey, scoreByFirst, healerByKey, scoreSpecs, scoreHealing = {}, {}, {}, 0, 0
+        scoreProbed = false
         requestScores()
     elseif inPvpInstance then
         learnScoreboard()
@@ -289,6 +391,16 @@ function addon.KnownClass(unit)
     return scoreboardClass(unit, keys)
 end
 
+-- In battlegrounds the class is the word worth hearing ("Rogue on you");
+-- elsewhere the voice uses the first name.
+function addon.ClassWord(unit)
+    if not inPvpInstance or not unit then return nil end
+    local token = addon.KnownClass(unit)
+    local names = LOCALIZED_CLASS_NAMES_MALE
+    local word = readableString(token) and type(names) == "table" and names[token]
+    return readableString(word) and word or nil
+end
+
 -- Visual helpers shared by the window, world markers and alerts. Everything is
 -- drawn from WoW's plain white texture, so no file can be missing.
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -333,6 +445,9 @@ local function newMarker()
     local font, size = m.text:GetFont()
     if font then m.text:SetFont(font, size, "OUTLINE") end
     m.text:SetShadowOffset(1, -1)
+    m.team = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    m.team:SetPoint("BOTTOM", m.text, "TOP")
+    m.team:SetShadowOffset(1, -1)
     return m
 end
 
@@ -439,11 +554,12 @@ function addon.HighlightPlate(token)
     pcall(lock.ClearAllPoints, lock)
     if pcall(lock.SetPoint, lock, "TOPLEFT", plate, "TOPLEFT", -8, 8)
         and pcall(lock.SetPoint, lock, "BOTTOMRIGHT", plate, "BOTTOMRIGHT", 8, -8) then
-        local full = effect ~= "simple"
+        local quiet = addon.InPvpInstance()
+        local full = effect ~= "simple" and not quiet
         ping:SetShown(full)
         arrow:SetShown(full)
         pcall(lock.Show, lock)
-        snap:Play(); bracketPulse:Play()
+        if not quiet then snap:Play(); bracketPulse:Play() end
         if full then ripple:Play(); bounce:Play() end
     end
 end
@@ -487,7 +603,7 @@ local function probePlate(token, plate, m)
 end
 
 -- Anchoring is guarded: a nameplate may refuse it.
-function addon.MarkPlate(token, label, color, isTarget, hovered)
+function addon.MarkPlate(token, label, color, isTarget, hovered, team)
     -- Numbers switched off: drop the marker but keep any hover lock-on.
     if not addon.Get("plateNumbers") then
         releaseMarker(token)
@@ -516,10 +632,11 @@ function addon.MarkPlate(token, label, color, isTarget, hovered)
     end
     color = color or neutral
     m.text:SetText(label or "")
+    m.team:SetText(team or "")
     local r, g, b = color.r, color.g, color.b
     if isTarget then r, g, b = 1, 0.82, 0.22 end
     if not pcall(m.text.SetTextColor, m.text, r, g, b) then m.text:SetTextColor(1, 1, 1) end
-    pcall(m.SetScale, m, hovered and 1.6 or (isTarget and 1.15 or 0.8))
+    pcall(m.SetScale, m, hovered and not addon.InPvpInstance() and 1.6 or (isTarget and 1.15 or 0.8))
 end
 
 -- Remove markers for every token not in keep (nil keeps none).
@@ -548,7 +665,7 @@ local function applyColor(row, r, g, b, emphasis, hidden)
     end
     row.edge:SetColorTexture(r, g, b, 1)
     if row.isCurrent then
-        row.surface:SetColorTexture(0.035, 0.045, 0.05, 1)
+        gradient(row.surface, "VERTICAL", 0.30, 0.15, 0.025, 1, 0.43, 0.23, 0.035, 1)
         row.cast:SetStatusBarColor(0.45, 0.22, 0.055)
         r, g, b = 1, 1, 1
     else
@@ -567,7 +684,7 @@ local function showGlow(row)
     elseif row.hovered then
         row.glow:SetAlpha(1)
         row.glow:Show()
-        row.glowPulse:Play()
+        if addon.InPvpInstance() then row.glowPulse:Stop() else row.glowPulse:Play() end
     elseif row.selected then
         row.glowPulse:Stop()
         row.glow:SetAlpha(0.55)

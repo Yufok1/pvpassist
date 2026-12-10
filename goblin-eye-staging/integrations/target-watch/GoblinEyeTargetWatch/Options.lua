@@ -3,10 +3,10 @@ local _, addon = ...
 -- Every option's default. A saved value of nil means the default, so older
 -- saves and fresh installs behave the same.
 addon.defaults = {
-    reach = 100, spareSlots = 12, alarm = true, rares = true,
-    alertSound = true, alarmGap = 120, vanish = true, vanishRange = 30, pvpAlerts = false, speech = false,
-    scale = 100, locked = false, grow = "auto", plateNumbers = true, hoverFx = "full", autoPlates = true,
-    exactStrip = false, cyclePacks = true,
+    spareSlots = 12, alarm = true, rares = true,
+    alertSound = true, alarmGap = 120, vanish = true, vanishRange = 30, pvpAlerts = false, speech = false, recap = true,
+    scale = 100, locked = false, plateNumbers = true, hoverFx = "full",
+    cyclePacks = true,
     -- Options-page values kept elsewhere (settings.hidden, settings.playersOnly
     -- and settings.radarOnly); listed so the page's Defaults button restores them.
     shown = true, view = "targets",
@@ -120,7 +120,7 @@ local function build()
     end
 
     header("Window")
-    checkbox("shown", "Show radar", "Show the enemy list. While it is hidden the radar also leaves your nameplate setting alone.",
+    checkbox("shown", "Show radar", "Show the enemy list.",
         function() return not (GoblinEyeTargetWatchDB and GoblinEyeTargetWatchDB.hidden) end,
         function(value) addon.SetShown(value) end)
     dropdown("view", VarType.String, "What to list", "Which enemies get rows, and whether a click targets them.", {
@@ -128,31 +128,18 @@ local function build()
         { "players", "Enemy players only, click to target" },
         { "radar", "Display only, no click targeting" },
     }, function() return addon.CurrentView() end, function(value) addon.SetView(value) end)
-    slider("scale", "Window scale", "Size of the enemy list. Applied outside combat.", 50, 150, 5,
+    slider("scale", "Window scale", "Size of the enemy list, capped to fit the screen. Applied outside combat.", 50, 150, 5,
         function(v) return ("%d%%"):format(v) end,
         nil, function(value) store("scale", value); addon.ApplyLayout() end)
     checkbox("locked", "Lock window position", "Stop the window from moving when dragged.")
-    dropdown("grow", VarType.String, "Extra columns grow", "Where the second and third columns of 12 go.", {
-        { "auto", "Toward the screen center" },
-        { "right", "To the right" },
-        { "left", "To the left" },
-    }, nil, function(value) store("grow", value); addon.ApplyLayout() end)
     button("Window position", "Reset", "Move the window back to its starting place.", function() addon.ResetPosition() end)
 
-    header("Detection")
-    slider("reach", "Detection distance", "Nameplate distance the radar asks WoW for. The game can still cap it.", 20, 200, 10, yards,
-        nil, function(value) addon.SetReach(value) end)
+    header("Targeting")
     slider("spareSlots", "Ready rows for enemies joining a fight", "Hidden rows kept ready so enemies that show up mid-fight stay clickable.", 0, 12, 1,
         function(v) return tostring(v) end, nil, function(value) addon.SetSpares(value) end)
-    checkbox("autoPlates", "Turn enemy nameplates back on", "The radar only sees enemies with nameplates. If they are switched off, turn them on again outside combat.")
-
-    header("Targeting")
     checkbox("cyclePacks", "Cycle same-named packs",
         "Click any member row to advance through matching targets with a unit reference outside combat. In combat a prepared pack button targets by exact name.",
         nil, function(value) store("cyclePacks", value); addon.RefreshNow() end)
-    checkbox("exactStrip", "Exact clicks (experimental)",
-        "Off by default and unreliable. Experimental row targeting uses a larger invisible nameplate area outside combat. The visible bar keeps its size. A gold outline indicates that the pointer reaches the intended enemy. Combat targeting of same-named enemies still needs in-game verification. Disabled in instances.",
-        nil, function(value) store("exactStrip", value); addon.ApplyExactStrip() end)
 
     header("World markers")
     checkbox("plateNumbers", "Numbers above nameplates", "Show each row's number above its enemy in the world.",
@@ -167,11 +154,12 @@ local function build()
     checkbox("alarm", "Alerts", "Banners and sounds for enemy players, bounties, rares and treasures.")
     checkbox("alertSound", "Alert sound", "Play a sound with each banner.")
     checkbox("speech", "Spoken callouts",
-        "Read short alerts aloud with WoW's text-to-speech: enemy players arriving, lost contact close by, casts aimed at you, and bounty, rare and treasure markers. Follows the alert settings on this page.")
+        "Speak short calls only when things get worse: Ash on you, 3 on you, 2 on healer, 1 incoming, Ash back, Ash vanished, 3 on Ash. Calls about you cut in; the rest wait their turn. Uses your WoW voice settings.")
     checkbox("rares", "Rare and treasure alerts", "Banners for rares and treasures on the minimap.")
     checkbox("vanish", "Stealth warning", "Warn when a living enemy player close by suddenly drops off the radar.")
     slider("vanishRange", "Stealth warning range", "How close a vanished player must have been.", 10, 40, 5, yards)
     slider("alarmGap", "Alert again for the same player after", "Time a player must be out of view before alerting again.", 30, 600, 30, seconds)
+    checkbox("recap", "Death recap card", "After a death to enemy players: who struck last, whose damage you took, who had you targeted and how long the fight lasted. Click it to close.")
     checkbox("pvpAlerts", "Player alerts in battlegrounds and arenas", "Off by default: big fights would alert constantly. Bounty, rare and treasure alerts are unaffected.")
 
     header("Grudges")
